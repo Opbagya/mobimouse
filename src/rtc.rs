@@ -293,9 +293,13 @@ async fn accept_offer(
     {
         let active = active.clone();
         let pc_self = pc.clone();
+        let state_peer = state.clone();
+        let counted_peer = phone_counted.clone();
         pc.on_peer_connection_state_change(Box::new(move |s: RTCPeerConnectionState| {
             let active = active.clone();
             let pc_self = pc_self.clone();
+            let state = state_peer.clone();
+            let counted = counted_peer.clone();
             Box::pin(async move {
                 if matches!(
                     s,
@@ -305,12 +309,19 @@ async fn accept_offer(
                 ) {
                     eprintln!("[signal] peer {:?}", s);
                     let mut guard = active.lock().await;
-                    if guard
+                    let was_active = guard
                         .as_ref()
                         .map(|p| Arc::ptr_eq(p, &pc_self))
-                        .unwrap_or(false)
-                    {
+                        .unwrap_or(false);
+                    if was_active {
                         *guard = None;
+                    }
+                    drop(guard);
+                    if was_active {
+                        // The phone vanished without closing its channel (Wi-Fi
+                        // drop, sleep): the desktop tile must not keep saying
+                        // a phone is connected.
+                        release_phone(&state, &counted);
                     }
                 }
             })

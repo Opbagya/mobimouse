@@ -351,6 +351,7 @@ let closingOnPurpose = false;
 let manualDisconnect = false;
 let reconnectAttempts = 0;
 let wasLive = false;
+let signalHeartbeat = null;
 
 const SIGNAL_WS = 'wss://mobimouse-signal.onkars.workers.dev/ws';
 
@@ -451,7 +452,7 @@ function scheduleReconnect() {
   // Retry a session that was working a few times after a drop. A cold start
   // with an old saved token only gets two quick tries, so a laptop that was
   // restarted does not leave the phone spinning.
-  const limit = wasLive ? 4 : 2;
+  const limit = wasLive ? 3 : 2;
   if (reconnectAttempts >= limit) {
     reconnectAttempts = 0;
     localStorage.removeItem('mobimouse_session');
@@ -464,13 +465,15 @@ function scheduleReconnect() {
   clearTimeout(reconnectTimer);
   reconnectTimer = setTimeout(() => {
     if (!manualDisconnect && sessionToken && !isTransportOpen()) connectWebRTC(sessionToken);
-  }, 1500);
+  }, 800);
 }
 
 function closeAllTransports() {
   closingOnPurpose = true;
   clearTimeout(reconnectTimer);
   clearTimeout(connectTimer);
+  clearInterval(signalHeartbeat);
+  signalHeartbeat = null;
   pendingCandidates = [];
   if (rtcDc) { try { rtcDc.close(); } catch {} rtcDc = null; }
   if (rtcPc) { try { rtcPc.close(); } catch {} rtcPc = null; }
@@ -522,8 +525,13 @@ function connectWebRTC(sid) {
   let peerReady = false;
 
   const fail = (hint) => {
+    dbg('fail called', hint);
     if (rtcPc && rtcPc !== pc) return;
     markOffline(hint);
+    // A DataChannel can stay "open" for ~15 s after the laptop is gone. Drop
+    // it now so its late failure cannot overwrite the message the user needs.
+    try { if (pc) pc.close(); } catch {}
+    if (rtcPc === pc) { rtcPc = null; rtcDc = null; }
     try { socket.close(); } catch {}
   };
 
@@ -607,12 +615,29 @@ function connectWebRTC(sid) {
 
   if (DEBUG) window.__mm = () => ({ pc, dc: rtcDc && rtcDc.readyState, ice: pc && pc.iceConnectionState });
 
+  let lastSignal = Date.now();
+  const heartbeat = setInterval(() => {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    // The relay answers every ping, so 7 s of silence means the laptop or
+    // its signaling link is gone. Do not wait for ICE to notice.
+    if (Date.now() - lastSignal > 7000) {
+      clearInterval(heartbeat);
+      if (!manualDisconnect) fail('Laptop disconnected. Trying to reconnect…');
+      return;
+    }
+    try { socket.send(JSON.stringify({ type: 'ping' })); } catch {}
+  }, 3000);
+  signalHeartbeat = heartbeat;
+
   socket.onopen = () => {
     dbg('signal open');
+    lastSignal = Date.now();
     setStatus('linking', 'Linking', '--ms');
   };
 
   socket.onmessage = async (ev) => {
+    lastSignal = Date.now();
+    dbg('signal <-', (() => { try { return JSON.parse(ev.data).type; } catch { return '?'; } })());
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
 
@@ -625,9 +650,13 @@ function connectWebRTC(sid) {
       } else {
         showConnectHint('Looking for your laptop… open MobiMouse on it if it is not running.');
         clearTimeout(connectTimer);
+        // On a retry the laptop had already been connected: if it is not back
+        // in the room almost immediately, it was restarted (new session) and
+        // the phone needs a fresh QR. Do not leave the user waiting.
+        const waitMs = wasLive ? 1200 : 4000;
         connectTimer = setTimeout(() => {
           if (!isTransportOpen()) fail('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
-        }, 4000);
+        }, waitMs);
       }
     } else if (msg.type === 'peer-joined') {
       dbg('peer joined');
@@ -661,6 +690,7 @@ function connectWebRTC(sid) {
       sessionToken = '';
       fail('Disconnected from laptop. Scan the QR code to reconnect.');
     } else if (msg.type === 'peer-left' || msg.type === 'bye') {
+      dbg('peer-left/bye');
       fail('Laptop disconnected. Trying to reconnect…');
     }
   };
@@ -670,9 +700,11 @@ function connectWebRTC(sid) {
   };
 
   socket.onclose = () => {
-    if (!closingOnPurpose && !isTransportOpen() && !manualDisconnect) {
-      scheduleReconnect();
-    }
+    clearInterval(heartbeat);
+    if (signalHeartbeat === heartbeat) signalHeartbeat = null;
+    // Always ask to reconnect: the data channel may still look open even
+    // though the signaling link -- the only way back -- is gone.
+    if (!closingOnPurpose && !manualDisconnect) scheduleReconnect();
   };
 
   clearTimeout(connectTimer);
@@ -760,6 +792,8 @@ function stopQrCam() {
     qrStream.getTracks().forEach((t) => t.stop());
     qrStream = null;
   }
+  try { qrVideo.pause(); } catch {}
+  qrVideo.srcObject = null;
   qrCamWrap.classList.add('hidden');
 }
 
