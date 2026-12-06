@@ -105,17 +105,17 @@ async fn main() {
         .unwrap_or_else(|| "127.0.0.1".to_string());
     let http_url = format!("http://{ip_str}:{HTTP_PORT}");
     let https_url = format!("https://{ip_str}:{HTTPS_PORT}");
+    let pages_qr_url = format!("https://mobimouse.pages.dev/?host={ip_str}&mode=mouse");
 
     println!();
     println!("  MobiMouse Receiver (Rust)");
     println!("  ───────────────────────────────────────────────");
-    println!("  Laptop Hub        : http://127.0.0.1:{HTTP_PORT}");
-    println!("  Phone (HTTP)      : {http_url}");
+    println!("  Phone (Web App)   : {pages_qr_url}");
+    println!("  Phone (Local)     : {http_url}");
     println!("  Phone (HTTPS/IMU) : {https_url}");
-    println!("  mDNS Shortcut     : http://mobimouse.local:{HTTP_PORT}");
     println!();
     println!("  Scan on your phone (same Wi-Fi or Phone Hotspot):");
-    if let Err(e) = qr2term::print_qr(&http_url) {
+    if let Err(e) = qr2term::print_qr(&pages_qr_url) {
         eprintln!("  (QR print failed: {e})");
     }
     println!();

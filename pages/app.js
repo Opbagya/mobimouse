@@ -427,17 +427,14 @@ scanBtn.addEventListener('click', async () => {
     discoveredHost = found;
     foundDeviceName.textContent = found;
     foundDeviceBox.classList.remove('hidden');
-    scanBtnLabel.textContent = 'Scan Again';
-  } else {
-    // Show mobimouse.local with Trust helper in case HTTPS cert isn't trusted yet
-    discoveredHost = targetHost || 'mobimouse.local';
-    foundDeviceName.textContent = discoveredHost;
-    foundDeviceBox.classList.remove('hidden');
     if (location.protocol === 'https:') {
-      trustCertLink.href = `https://${discoveredHost}:8788/trust`;
+      trustCertLink.href = `https://${found}:8788/trust`;
       trustWrap.classList.remove('hidden');
     }
     scanBtnLabel.textContent = 'Scan Again';
+  } else {
+    scanBtnLabel.textContent = 'Not Found — Scan QR or Use Settings';
+    setTimeout(() => (scanBtnLabel.textContent = 'Scan for Laptop'), 2600);
   }
 });
 
@@ -733,7 +730,7 @@ document.addEventListener('fullscreenchange', () => {
 
 // ── Hold-to-Open Helper (Settings & Volume) ──
 const HOLD_MS = 400;
-const RING_CIRC = 119.38;
+const RING_CIRC = 94.25;
 
 function bindHoldGuard(triggerEl, ringEl, onOpen) {
   let timer = null;
