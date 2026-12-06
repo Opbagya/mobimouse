@@ -47,6 +47,10 @@ const mouseView = document.getElementById('mouseView');
 const settingsSheet = document.getElementById('settingsSheet');
 
 const hubBackBtn = document.getElementById('hubBackBtn');
+const desktopQrBtn = document.getElementById('desktopQrBtn');
+const desktopQrModal = document.getElementById('desktopQrModal');
+const closeDesktopQrBtn = document.getElementById('closeDesktopQrBtn');
+const desktopQrBody = document.getElementById('desktopQrBody');
 const installPwaBtn = document.getElementById('installPwaBtn');
 const installCmd = document.getElementById('installCmd');
 const copyCmdBtn = document.getElementById('copyCmdBtn');
@@ -200,6 +204,30 @@ document.querySelectorAll('[data-os]').forEach((btn) => {
       osNote.innerHTML = 'On Mac Terminal: paste and press Enter. Grant <strong>Accessibility</strong> permission in System Settings.';
     }
   });
+});
+
+desktopQrBtn.addEventListener('click', async () => {
+  desktopQrModal.classList.remove('hidden');
+  desktopQrBody.innerHTML = '<p style="font-size:13px;color:var(--text-muted);margin:8px 0;">Loading QR code from local receiver...</p>';
+  try {
+    const res = await fetch('http://127.0.0.1:8787/api/info', { mode: 'cors' });
+    if (!res.ok) throw new Error();
+    const info = await res.json();
+    desktopQrBody.innerHTML = `
+      <div style="background:#F5F5F2;border-radius:14px;padding:12px;display:inline-block;margin:8px 0;">
+        <img src="http://127.0.0.1:8787/api/qr.svg" width="190" height="190" alt="QR Code" style="display:block;" />
+      </div>
+      <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-top:6px;">Laptop IP: ${info.lan_ip}</div>
+      <p style="font-size:12px;color:var(--text-muted);margin:8px 0 0;">Scan with your phone on the same Wi-Fi or hotspot.</p>
+    `;
+  } catch {
+    desktopQrBody.innerHTML = '<p style="font-size:13px;color:var(--warn);margin:8px 0;">Local MobiMouse receiver is not running yet. Open <strong>MobiMouse</strong> from Spotlight / Start Menu first.</p>';
+  }
+});
+
+closeDesktopQrBtn.addEventListener('click', () => desktopQrModal.classList.add('hidden'));
+desktopQrModal.addEventListener('click', (e) => {
+  if (e.target === desktopQrModal) desktopQrModal.classList.add('hidden');
 });
 
 copyCmdBtn.addEventListener('click', () => {

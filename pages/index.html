@@ -31,6 +31,7 @@
         <a class="nav-link" href="#features">Features</a>
         <a class="nav-link" href="#install">Install</a>
         <a class="nav-link" href="https://github.com/Opbagya/mobimouse" target="_blank" rel="noopener">GitHub</a>
+        <button type="button" class="btn" id="desktopQrBtn">Show QR</button>
         <button type="button" class="btn hidden" id="installPwaBtn">Install App</button>
       </nav>
     </header>
@@ -211,6 +212,19 @@
         <a href="mailto:Onkarbagimani@gmail.com">Contact: Onkarbagimani@gmail.com</a>
       </div>
     </footer>
+  </div>
+
+  <!-- Desktop-only QR Code Modal -->
+  <div id="desktopQrModal" class="qr-modal hidden" aria-label="Connect Phone QR Code">
+    <div class="qr-modal-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+        <h3 style="margin:0;font-size:16px;">Scan to Connect Phone</h3>
+        <button type="button" class="btn" id="closeDesktopQrBtn" style="padding:5px 11px;font-size:12px;">Close</button>
+      </div>
+      <div id="desktopQrBody" style="text-align:center;">
+        <p style="font-size:13px;color:var(--text-muted);margin:8px 0;">Checking local MobiMouse receiver...</p>
+      </div>
+    </div>
   </div>
 
   <!-- 2. PHONE MOUSE SURFACE VIEW -->

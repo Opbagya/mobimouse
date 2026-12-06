@@ -1067,6 +1067,30 @@ html, body {
   border-radius: 999px;
 }
 
+.qr-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: rgba(0, 0, 0, 0.72);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.qr-modal-card {
+  width: 100%;
+  max-width: 340px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  padding: 20px;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.65);
+}
+
+@media (max-width: 780px) {
+  #desktopQrBtn { display: none; }
+}
+
 .found-device {
   margin-top: 10px;
   padding: 10px 12px;
