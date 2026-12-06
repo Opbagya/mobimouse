@@ -1,4 +1,4 @@
-use enigo::{Axis, Button, Coordinate, Direction, Enigo, Mouse, Settings};
+use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 
@@ -8,6 +8,8 @@ pub enum MouseCommand {
     Button(MouseBtn, bool), // true = press, false = release
     Click(MouseBtn),
     Scroll(f32),
+    VolumeStep(i8), // +1 = up, -1 = down
+    VolumeMute,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -105,6 +107,13 @@ fn handle_non_move(enigo: &mut Enigo, rem_scroll: &mut f64, cmd: MouseCommand) {
                 *rem_scroll -= steps as f64;
                 let _ = enigo.scroll(steps, Axis::Vertical);
             }
+        }
+        MouseCommand::VolumeStep(dir) => {
+            let key = if dir > 0 { Key::VolumeUp } else { Key::VolumeDown };
+            let _ = enigo.key(key, Direction::Click);
+        }
+        MouseCommand::VolumeMute => {
+            let _ = enigo.key(Key::VolumeMute, Direction::Click);
         }
         MouseCommand::MoveRel(_, _) => {}
     }

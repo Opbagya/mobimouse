@@ -46,6 +46,7 @@ const hubView = document.getElementById('hubView');
 const mouseView = document.getElementById('mouseView');
 const settingsSheet = document.getElementById('settingsSheet');
 
+const hubBackBtn = document.getElementById('hubBackBtn');
 const installPwaBtn = document.getElementById('installPwaBtn');
 const installCmd = document.getElementById('installCmd');
 const copyCmdBtn = document.getElementById('copyCmdBtn');
@@ -72,8 +73,17 @@ const gameModeBtn = document.getElementById('gameModeBtn');
 const gameModeLabel = document.getElementById('gameModeLabel');
 const settingsTrigger = document.getElementById('settingsTrigger');
 const holdRing = document.getElementById('holdRing');
+const settingsBackBtn = document.getElementById('settingsBackBtn');
 const closeSettingsBtn = document.getElementById('closeSettingsBtn');
 const switchViewBtn = document.getElementById('switchViewBtn');
+
+const volumeTrigger = document.getElementById('volumeTrigger');
+const volHoldRing = document.getElementById('volHoldRing');
+const volumePopover = document.getElementById('volumePopover');
+const volCloseBtn = document.getElementById('volCloseBtn');
+const volWheel = document.getElementById('volWheel');
+const volTrack = document.getElementById('volTrack');
+const volMuteBtn = document.getElementById('volMuteBtn');
 
 // Settings inputs
 const wpUpload = document.getElementById('wpUpload');
@@ -100,31 +110,55 @@ const vSoundVol = document.getElementById('vSoundVol');
 const sHoldGuard = document.getElementById('sHoldGuard');
 const sHaptics = document.getElementById('sHaptics');
 
-// ── View Switching ──
+// ── View & History Navigation ──
+let cameFromMouse = false;
+
 function showMouseView() {
+  cameFromMouse = false;
+  hubBackBtn.classList.add('hidden');
   hubView.classList.add('hidden');
   mouseView.classList.remove('hidden');
-  switchViewBtn.textContent = 'Setup Hub';
+  switchViewBtn.textContent = 'Setup Guide';
 }
 
-function showHubView() {
+function showHubView(fromMouse = false) {
+  cameFromMouse = fromMouse;
+  hubBackBtn.classList.toggle('hidden', !fromMouse);
   mouseView.classList.add('hidden');
   hubView.classList.remove('hidden');
   switchViewBtn.textContent = 'Mouse Mode';
+  window.scrollTo(0, 0);
+}
+
+function openSettings() {
+  settingsSheet.classList.remove('hidden');
+  try { history.pushState({ view: 'settings' }, ''); } catch {}
+}
+
+function closeSettings() {
+  settingsSheet.classList.add('hidden');
 }
 
 if (params.get('mode') === 'mouse' || params.get('host') || isStandalone || isMobile) {
   showMouseView();
 } else {
-  showHubView();
+  showHubView(false);
 }
 
-backToHubBtn.addEventListener('click', showHubView);
-hubSettingsBtn.addEventListener('click', () => settingsSheet.classList.remove('hidden'));
+backToHubBtn.addEventListener('click', () => {
+  showHubView(true);
+  try { history.pushState({ view: 'hub' }, ''); } catch {}
+});
+hubBackBtn.addEventListener('click', showMouseView);
+hubSettingsBtn.addEventListener('click', openSettings);
+settingsBackBtn.addEventListener('click', closeSettings);
 switchViewBtn.addEventListener('click', () => {
-  settingsSheet.classList.add('hidden');
+  closeSettings();
   if (mouseView.classList.contains('hidden')) showMouseView();
-  else showHubView();
+  else {
+    showHubView(true);
+    try { history.pushState({ view: 'hub' }, ''); } catch {}
+  }
 });
 
 // ── PWA Install Prompt (Android/Chrome) ──
@@ -264,6 +298,16 @@ function sendScroll(delta) {
   scrollView.setUint8(0, 0x03);
   scrollView.setFloat32(1, delta, true);
   ws.send(scrollBuf);
+}
+
+const volBuf = new ArrayBuffer(2);
+const volView = new DataView(volBuf);
+function sendVolume(dir) {
+  // dir: +1 up, -1 down, 0 mute
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  volView.setUint8(0, 0x04);
+  volView.setInt8(1, dir);
+  ws.send(volBuf);
 }
 
 function connectToHost(host) {
@@ -597,6 +641,14 @@ async function toggleGameMode() {
 
 gameModeBtn.addEventListener('click', toggleGameMode);
 window.addEventListener('popstate', () => {
+  if (!settingsSheet.classList.contains('hidden')) {
+    closeSettings();
+    return;
+  }
+  if (cameFromMouse && !hubView.classList.contains('hidden')) {
+    showMouseView();
+    return;
+  }
   if (gameModeActive) history.pushState({ smartmouseLock: true }, '');
 });
 document.addEventListener('fullscreenchange', () => {
@@ -607,46 +659,103 @@ document.addEventListener('fullscreenchange', () => {
   }
 });
 
-// ── Corner Settings Hold Guard ──
-let holdTimer = null;
-let holdAnimRaf = null;
-let holdStart = 0;
+// ── Hold-to-Open Helper (Settings & Volume) ──
 const HOLD_MS = 400;
 const RING_CIRC = 119.38;
 
-function resetHoldRing() {
-  holdRing.style.strokeDashoffset = RING_CIRC;
-  clearTimeout(holdTimer);
-  cancelAnimationFrame(holdAnimRaf);
+function bindHoldGuard(triggerEl, ringEl, onOpen) {
+  let timer = null;
+  let raf = null;
+  let start = 0;
+
+  const reset = () => {
+    ringEl.style.strokeDashoffset = RING_CIRC;
+    clearTimeout(timer);
+    cancelAnimationFrame(raf);
+  };
+
+  const animate = () => {
+    const pct = Math.min(1, (performance.now() - start) / HOLD_MS);
+    ringEl.style.strokeDashoffset = RING_CIRC * (1 - pct);
+    if (pct < 1) raf = requestAnimationFrame(animate);
+  };
+
+  triggerEl.addEventListener('pointerdown', (e) => {
+    if (isPalm(e)) return;
+    e.stopPropagation();
+    sound.unlock();
+    if (!settings.settings_hold_guard) {
+      onOpen();
+      return;
+    }
+    start = performance.now();
+    animate();
+    timer = setTimeout(() => {
+      reset();
+      haptic(18);
+      onOpen();
+    }, HOLD_MS);
+  });
+
+  triggerEl.addEventListener('pointerup', reset);
+  triggerEl.addEventListener('pointercancel', reset);
+  triggerEl.addEventListener('pointerleave', reset);
 }
 
-function animateHoldRing() {
-  const pct = Math.min(1, (performance.now() - holdStart) / HOLD_MS);
-  holdRing.style.strokeDashoffset = RING_CIRC * (1 - pct);
-  if (pct < 1) holdAnimRaf = requestAnimationFrame(animateHoldRing);
-}
+bindHoldGuard(settingsTrigger, holdRing, openSettings);
+bindHoldGuard(volumeTrigger, volHoldRing, () => {
+  volumePopover.classList.toggle('hidden');
+});
 
-settingsTrigger.addEventListener('pointerdown', (e) => {
+closeSettingsBtn.addEventListener('click', closeSettings);
+volCloseBtn.addEventListener('click', () => volumePopover.classList.add('hidden'));
+
+// ── Tactile Scrollable Mechanical Volume Wheel ──
+let volPtrId = null;
+let volLastY = 0;
+let volVisualOffset = 0;
+let volStepAccum = 0;
+
+volWheel.addEventListener('pointerdown', (e) => {
   if (isPalm(e)) return;
   e.stopPropagation();
   sound.unlock();
-  if (!settings.settings_hold_guard) {
-    settingsSheet.classList.remove('hidden');
-    return;
-  }
-  holdStart = performance.now();
-  animateHoldRing();
-  holdTimer = setTimeout(() => {
-    resetHoldRing();
-    haptic(18);
-    settingsSheet.classList.remove('hidden');
-  }, HOLD_MS);
+  volPtrId = e.pointerId;
+  volWheel.setPointerCapture(e.pointerId);
+  volLastY = e.clientY;
 });
 
-settingsTrigger.addEventListener('pointerup', resetHoldRing);
-settingsTrigger.addEventListener('pointercancel', resetHoldRing);
-settingsTrigger.addEventListener('pointerleave', resetHoldRing);
-closeSettingsBtn.addEventListener('click', () => settingsSheet.classList.add('hidden'));
+volWheel.addEventListener('pointermove', (e) => {
+  if (volPtrId !== e.pointerId || isPalm(e)) return;
+  const dy = e.clientY - volLastY;
+  volLastY = e.clientY;
+
+  volVisualOffset = (volVisualOffset + dy) % 22;
+  volTrack.style.setProperty('--vol-offset', `${volVisualOffset}px`);
+
+  volStepAccum += dy;
+  if (Math.abs(volStepAccum) >= 16) {
+    const up = volStepAccum < 0;
+    volStepAccum = 0;
+    sendVolume(up ? 1 : -1);
+    sound.playVolumeDetent(up);
+    haptic(10);
+  }
+});
+
+const releaseVolWheel = (e) => {
+  if (volPtrId !== e.pointerId) return;
+  volPtrId = null;
+};
+volWheel.addEventListener('pointerup', releaseVolWheel);
+volWheel.addEventListener('pointercancel', releaseVolWheel);
+
+volMuteBtn.addEventListener('click', () => {
+  sound.unlock();
+  sendVolume(0);
+  sound.playClick(true);
+  haptic(14);
+});
 
 // ── Settings Sync ──
 function applySettingsToUI() {

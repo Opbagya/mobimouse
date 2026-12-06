@@ -325,6 +325,15 @@ fn handle_binary(bin: &[u8], mouse_tx: &Sender<MouseCommand>) {
                 let _ = mouse_tx.send(MouseCommand::Scroll(delta));
             }
         }
+        // 0x04: Volume (i8 dir: +1 up, -1 down, 0 mute)
+        0x04 if bin.len() >= 2 => {
+            let dir = bin[1] as i8;
+            if dir == 0 {
+                let _ = mouse_tx.send(MouseCommand::VolumeMute);
+            } else {
+                let _ = mouse_tx.send(MouseCommand::VolumeStep(dir));
+            }
+        }
         _ => {}
     }
 }

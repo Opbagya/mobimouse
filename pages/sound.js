@@ -96,4 +96,26 @@ export class MouseSound {
     osc.start(now);
     osc.stop(now + 0.015);
   }
+
+  playVolumeDetent(up = true) {
+    if (!this.enabled || this.volume <= 0.01) return;
+    this.unlock();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(up ? 680 : 520, now);
+    osc.frequency.exponentialRampToValueAtTime(up ? 260 : 190, now + 0.016);
+
+    gain.gain.setValueAtTime(this.volume * 0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.02);
+  }
 }
