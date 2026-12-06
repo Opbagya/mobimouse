@@ -256,15 +256,17 @@
       </svg>
     </button>
 
-    <!-- Tactile Scrollable Volume Wheel Popover -->
+    <!-- 3D Circular Rotary Volume Knob Popover -->
     <div class="volume-popover hidden" id="volumePopover" aria-label="Laptop Volume Control">
       <div class="vol-header">
-        <span>VOL</span>
+        <span>VOLUME</span>
         <button type="button" class="vol-close" id="volCloseBtn" aria-label="Close Volume">✕</button>
       </div>
-      <div class="vol-wheel" id="volWheel" role="slider" aria-label="Scrollable Volume Wheel">
-        <div class="vol-track" id="volTrack"></div>
-        <div class="vol-knob"></div>
+      <div class="rotary-stage" id="volKnob" role="slider" aria-label="Rotary Volume Knob">
+        <div class="rotary-ticks" aria-hidden="true"></div>
+        <div class="rotary-cap" id="volCap">
+          <div class="rotary-pip"></div>
+        </div>
       </div>
       <button type="button" class="vol-mute-btn" id="volMuteBtn">Mute</button>
     </div>

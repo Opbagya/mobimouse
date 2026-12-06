@@ -89,8 +89,8 @@ const volumeTrigger = document.getElementById('volumeTrigger');
 const volHoldRing = document.getElementById('volHoldRing');
 const volumePopover = document.getElementById('volumePopover');
 const volCloseBtn = document.getElementById('volCloseBtn');
-const volWheel = document.getElementById('volWheel');
-const volTrack = document.getElementById('volTrack');
+const volKnob = document.getElementById('volKnob');
+const volCap = document.getElementById('volCap');
 const volMuteBtn = document.getElementById('volMuteBtn');
 
 // Settings inputs
@@ -780,45 +780,57 @@ bindHoldGuard(volumeTrigger, volHoldRing, () => {
 closeSettingsBtn.addEventListener('click', closeSettings);
 volCloseBtn.addEventListener('click', () => volumePopover.classList.add('hidden'));
 
-// ── Tactile Scrollable Mechanical Volume Wheel ──
+// ── 3D Circular Rotary Volume Knob (Single-Finger Locked) ──
 let volPtrId = null;
-let volLastY = 0;
-let volVisualOffset = 0;
-let volStepAccum = 0;
+let volLastAngle = 0;
+let volKnobDeg = 0;
+let volDegAccum = 0;
 
-volWheel.addEventListener('pointerdown', (e) => {
-  if (isPalm(e)) return;
+function getKnobAngle(e) {
+  const rect = volKnob.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  return Math.atan2(e.clientY - cy, e.clientX - cx);
+}
+
+volKnob.addEventListener('pointerdown', (e) => {
+  if (volPtrId !== null || isPalm(e)) return; // Ignore second finger
   e.stopPropagation();
   sound.unlock();
   volPtrId = e.pointerId;
-  volWheel.setPointerCapture(e.pointerId);
-  volLastY = e.clientY;
+  volKnob.setPointerCapture(e.pointerId);
+  volLastAngle = getKnobAngle(e);
 });
 
-volWheel.addEventListener('pointermove', (e) => {
+volKnob.addEventListener('pointermove', (e) => {
   if (volPtrId !== e.pointerId || isPalm(e)) return;
-  const dy = e.clientY - volLastY;
-  volLastY = e.clientY;
+  const angle = getKnobAngle(e);
+  let dRad = angle - volLastAngle;
+  if (dRad > Math.PI) dRad -= 2 * Math.PI;
+  if (dRad < -Math.PI) dRad += 2 * Math.PI;
+  volLastAngle = angle;
 
-  volVisualOffset = (volVisualOffset + dy) % 22;
-  volTrack.style.setProperty('--vol-offset', `${volVisualOffset}px`);
+  const dDeg = (dRad * 180) / Math.PI;
+  volKnobDeg += dDeg;
+  volCap.style.setProperty('--knob-deg', `${volKnobDeg.toFixed(1)}deg`);
 
-  volStepAccum += dy;
-  if (Math.abs(volStepAccum) >= 16) {
-    const up = volStepAccum < 0;
-    volStepAccum = 0;
+  volDegAccum += dDeg;
+  const STEP_DEG = 18;
+  while (Math.abs(volDegAccum) >= STEP_DEG) {
+    const up = volDegAccum > 0; // Clockwise = volume up
+    volDegAccum += up ? -STEP_DEG : STEP_DEG;
     sendVolume(up ? 1 : -1);
     sound.playVolumeDetent(up);
     haptic(10);
   }
 });
 
-const releaseVolWheel = (e) => {
+const releaseVolKnob = (e) => {
   if (volPtrId !== e.pointerId) return;
   volPtrId = null;
 };
-volWheel.addEventListener('pointerup', releaseVolWheel);
-volWheel.addEventListener('pointercancel', releaseVolWheel);
+volKnob.addEventListener('pointerup', releaseVolKnob);
+volKnob.addEventListener('pointercancel', releaseVolKnob);
 
 volMuteBtn.addEventListener('click', () => {
   sound.unlock();
