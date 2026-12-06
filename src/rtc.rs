@@ -3,7 +3,9 @@ use std::sync::{atomic::Ordering, Arc};
 use tokio::sync::Mutex;
 use webrtc::api::APIBuilder;
 use webrtc::data_channel::data_channel_message::DataChannelMessage;
+use webrtc::ice_transport::ice_server::RTCIceServer;
 use webrtc::peer_connection::configuration::RTCConfiguration;
+use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 
 pub fn spawn_webrtc_loop(session_id: String, state: AppState) {
@@ -49,11 +51,40 @@ async fn accept_offer(
     let api = APIBuilder::new().build();
     let pc = Arc::new(
         api.new_peer_connection(RTCConfiguration {
-            ice_servers: vec![],
+            ice_servers: vec![RTCIceServer {
+                urls: vec!["stun:stun.l.google.com:19302".to_string()],
+                ..Default::default()
+            }],
             ..Default::default()
         })
         .await?,
     );
+
+    // Keep PeerConnection alive until it disconnects/closes
+    let (done_tx, mut done_rx) = tokio::sync::oneshot::channel::<()>();
+    let done_tx = Arc::new(Mutex::new(Some(done_tx)));
+    let done_tx_state = done_tx.clone();
+    pc.on_peer_connection_state_change(Box::new(move |s: RTCPeerConnectionState| {
+        let done_tx_state = done_tx_state.clone();
+        Box::pin(async move {
+            if matches!(
+                s,
+                RTCPeerConnectionState::Failed
+                    | RTCPeerConnectionState::Disconnected
+                    | RTCPeerConnectionState::Closed
+            ) {
+                if let Some(tx) = done_tx_state.lock().await.take() {
+                    let _ = tx.send(());
+                }
+            }
+        })
+    }));
+
+    let pc_keeper = pc.clone();
+    tokio::spawn(async move {
+        let _keep = pc_keeper;
+        let _ = done_rx.await;
+    });
 
     let pc_for_dc = pc.clone();
     pc.on_data_channel(Box::new(move |dc| {

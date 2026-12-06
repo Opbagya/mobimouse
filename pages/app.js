@@ -209,13 +209,28 @@ async function openDesktopQrModal() {
     const res = await fetch('http://127.0.0.1:8787/api/info', { mode: 'cors' });
     if (!res.ok) throw new Error();
     const info = await res.json();
+    const statusHtml = info.connected_phones > 0
+      ? '<div id="modalConnBanner" style="margin-top:10px;padding:9px 12px;border-radius:10px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-size:12px;font-weight:600;">Phone Connected — You can minimize this window</div>'
+      : '<div id="modalConnBanner" style="margin-top:10px;font-size:12px;color:var(--text-muted);">Waiting for phone scan...</div>';
     desktopQrBody.innerHTML = `
       <div style="background:#F5F5F2;border-radius:14px;padding:12px;display:inline-block;margin:8px 0;">
         <img src="http://127.0.0.1:8787/api/qr.svg" width="190" height="190" alt="QR Code" style="display:block;" />
       </div>
       <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-top:6px;">Laptop IP: ${info.lan_ip}</div>
-      <p style="font-size:12px;color:var(--text-muted);margin:8px 0 0;">Scan with your phone on the same Wi-Fi or hotspot.</p>
+      ${statusHtml}
     `;
+    const pollModal = setInterval(async () => {
+      if (desktopQrModal.classList.contains('hidden')) { clearInterval(pollModal); return; }
+      try {
+        const r = await fetch('http://127.0.0.1:8787/api/info', { mode: 'cors' });
+        const d = await r.json();
+        const b = document.getElementById('modalConnBanner');
+        if (b && d.connected_phones > 0) {
+          b.style.cssText = 'margin-top:10px;padding:9px 12px;border-radius:10px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-size:12px;font-weight:600;';
+          b.textContent = 'Phone Connected — You can minimize this window';
+        }
+      } catch {}
+    }, 1000);
   } catch {
     desktopQrBody.innerHTML = '<p style="font-size:13px;color:var(--warn);margin:8px 0;">Local MobiMouse receiver is not running yet. Open <strong>MobiMouse</strong> from Spotlight / Start Menu first.</p>';
   }
@@ -400,7 +415,9 @@ async function connectWebRTC(sid) {
   statusText.textContent = 'Linking';
 
   try {
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection({
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+    });
     rtcPc = pc;
     const dc = pc.createDataChannel('mobimouse', { ordered: false, maxRetransmits: 0 });
     dc.binaryType = 'arraybuffer';

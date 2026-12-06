@@ -230,15 +230,21 @@ async fn serve_connect() -> Html<&'static str> {
     <p>Open <strong>mobimouse.pages.dev</strong> on your phone and tap <strong>Scan</strong>, or scan this QR code.</p>
     <div class="qr"><img src="/api/qr.svg" alt="QR Code"></div>
     <div><span class="pill"><span class="dot" id="dot"></span><span id="status">Waiting for phone...</span></span></div>
+    <div id="connectedBanner" style="display:none;margin-top:14px;padding:10px 14px;border-radius:12px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-size:13px;font-weight:600;">Phone Connected — You can minimize this window</div>
     <div class="ip" id="ip"></div>
   </div>
   <script>
+    function setConn(n){
+      const d=document.getElementById('dot'),s=document.getElementById('status'),b=document.getElementById('connectedBanner');
+      if(n>0){d.classList.add('live');s.textContent=n+' Phone Connected';b.style.display='block';}
+      else{d.classList.remove('live');s.textContent='Waiting for phone...';b.style.display='none';}
+    }
     fetch('/api/info').then(r=>r.json()).then(d=>{
       document.getElementById('ip').textContent = 'Laptop IP: ' + d.lan_ip;
-      if(d.connected_phones>0){document.getElementById('dot').classList.add('live');document.getElementById('status').textContent=d.connected_phones+' Phone Connected';}
+      setConn(d.connected_phones);
     });
     const ws=new WebSocket('ws://'+location.host+'/ws');
-    ws.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.connected_phones!==undefined){const d=document.getElementById('dot'),s=document.getElementById('status');if(m.connected_phones>0){d.classList.add('live');s.textContent=m.connected_phones+' Phone Connected';}else{d.classList.remove('live');s.textContent='Waiting for phone...';}}}catch{}};
+    ws.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.connected_phones!==undefined)setConn(m.connected_phones);}catch{}};
   </script>
 </body>
 </html>"#)
