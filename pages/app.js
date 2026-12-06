@@ -17,7 +17,7 @@ if (!targetHost && location.port === '8787') targetHost = location.hostname;
 if (!targetHost && location.port === '8788') targetHost = location.hostname;
 
 let settings = {
-  tracking_mode: 'trackpad',
+  tracking_mode: 'desk',
   sensitivity: 1.4,
   scroll_speed: 1.0,
   natural_scroll: false,
@@ -29,9 +29,9 @@ let settings = {
   sound_volume: 0.7,
   settings_hold_guard: true,
   haptics_enabled: true,
-  desk_sensitivity: 15000,
-  desk_threshold_acc: 0.22,
-  desk_threshold_rot: 0.08,
+  desk_sensitivity: 24000,
+  desk_threshold_acc: 0.08,
+  desk_threshold_rot: 0.05,
 };
 
 try {
@@ -60,6 +60,7 @@ const modeBadge = document.getElementById('modeBadge');
 const phoneConnectCard = document.getElementById('phoneConnectCard');
 const phoneHostInput = document.getElementById('phoneHostInput');
 const phoneConnectBtn = document.getElementById('phoneConnectBtn');
+const disconnectBtn = document.getElementById('disconnectBtn');
 const scanWrap = document.getElementById('scanWrap');
 const scanBtn = document.getElementById('scanBtn');
 const scanBtnLabel = document.getElementById('scanBtnLabel');
@@ -356,7 +357,9 @@ function connectToHost(host) {
     statusDot.className = 'dot connected';
     statusText.textContent = 'Live';
     phoneConnectCard.classList.add('hidden');
+    disconnectBtn.classList.remove('hidden');
     ws.send(JSON.stringify({ type: 'hello', role: 'phone' }));
+    if (settings.tracking_mode === 'desk') enableDeskSensors();
   };
 
   ws.onmessage = (ev) => {
@@ -377,6 +380,7 @@ function connectToHost(host) {
     statusDot.className = 'dot error';
     statusText.textContent = 'Offline';
     latencyText.textContent = '--ms';
+    disconnectBtn.classList.add('hidden');
     phoneConnectCard.classList.remove('hidden');
     reconnectTimer = setTimeout(() => connectToHost(targetHost), 2000);
   };
@@ -386,7 +390,24 @@ function connectToHost(host) {
 
 phoneConnectBtn.addEventListener('click', () => {
   closeSettings();
+  waitingForTrust = true;
   connectToHost(phoneHostInput.value);
+});
+
+disconnectBtn.addEventListener('click', () => {
+  waitingForTrust = false;
+  clearTimeout(reconnectTimer);
+  if (ws) {
+    ws.onclose = null;
+    ws.close();
+    ws = null;
+  }
+  statusDot.className = 'dot error';
+  statusText.textContent = 'Offline';
+  latencyText.textContent = '--ms';
+  disconnectBtn.classList.add('hidden');
+  phoneConnectCard.classList.remove('hidden');
+  closeSettings();
 });
 
 // ── LocalSend-style Auto-Discovery + In-App QR Scanner ──
@@ -695,20 +716,26 @@ const releaseWheel = (e) => {
 scrollWheel.addEventListener('pointerup', releaseWheel);
 scrollWheel.addEventListener('pointercancel', releaseWheel);
 
-// ── Desk IMU Mode ──
+// ── Table / Desk Sensor Fusion Mode ──
 let motionListenerActive = false;
 let lastMotionTs = 0;
 
 function onDeviceMotion(e) {
   if (settings.tracking_mode !== 'desk') return;
-  const acc = e.accelerationIncludingGravity;
+  const accGrav = e.accelerationIncludingGravity;
+  const linAcc = e.acceleration;
   const rot = e.rotationRate;
-  if (!acc || acc.x == null) return;
+  if ((!accGrav || accGrav.x == null) && (!linAcc || linAcc.x == null)) return;
+
   const now = performance.now();
   const dt = lastMotionTs ? (now - lastMotionTs) / 1000 : 0.016;
   lastMotionTs = now;
+
   const rotZ = rot && rot.alpha != null ? (rot.alpha * Math.PI) / 180 : 0;
-  const res = fusion.process(dt, { x: acc.x, y: acc.y, z: acc.z || 9.81 }, rotZ);
+  const accObj = accGrav && accGrav.x != null ? { x: accGrav.x, y: accGrav.y, z: accGrav.z || 9.81 } : { x: 0, y: 0, z: 9.81 };
+  const linObj = linAcc && linAcc.x != null ? { x: linAcc.x, y: linAcc.y, z: linAcc.z || 0 } : null;
+
+  const res = fusion.process(dt, accObj, rotZ, linObj);
   if (res.active && (Math.abs(res.dx) > 0.02 || Math.abs(res.dy) > 0.02)) {
     const scale = settings.sensitivity / 1.4;
     sendMove(res.dx * scale, res.dy * scale);
@@ -727,6 +754,15 @@ async function enableDeskSensors() {
     motionListenerActive = true;
   }
 }
+
+if (settings.tracking_mode === 'desk') {
+  enableDeskSensors();
+}
+mouseView.addEventListener('pointerdown', () => {
+  if (settings.tracking_mode === 'desk' && !motionListenerActive) {
+    enableDeskSensors();
+  }
+}, { passive: true });
 
 calibrateBtn.addEventListener('click', async () => {
   await enableDeskSensors();
@@ -910,8 +946,9 @@ function applySettingsToUI() {
     rotThreshold: settings.desk_threshold_rot,
   });
 
-  modeBadge.textContent = settings.tracking_mode === 'desk' ? 'DESK IMU' : 'TRACKPAD';
+  modeBadge.textContent = settings.tracking_mode === 'desk' ? 'TABLE / DESK' : 'TRACKPAD';
   deskActions.classList.toggle('hidden', settings.tracking_mode !== 'desk');
+  if (settings.tracking_mode === 'desk') enableDeskSensors();
   modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === settings.tracking_mode));
 
   sSensitivity.value = settings.sensitivity;

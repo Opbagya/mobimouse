@@ -283,7 +283,7 @@
 
     <!-- Lower Trackpad / Connect Card / Desk Calibrate -->
     <div class="surface-center-info">
-      <div class="mode-badge" id="modeBadge">TRACKPAD</div>
+      <div class="mode-badge" id="modeBadge">TABLE / DESK</div>
 
       <div class="connect-card hidden" id="phoneConnectCard">
         <h3>Find Your Laptop</h3>
@@ -315,7 +315,7 @@
       </div>
 
       <div class="desk-actions hidden" id="deskActions">
-        <button type="button" class="calibrate-btn" id="calibrateBtn">Calibrate Sensors (Hold Still)</button>
+        <button type="button" class="calibrate-btn" id="calibrateBtn">Calibrate Table Sensors (Hold Still)</button>
       </div>
     </div>
   </main>
@@ -376,8 +376,8 @@
 
       <div class="setting-group">
         <div class="segmented" id="modeSegmented">
-          <button type="button" data-mode="trackpad" class="seg-btn active">Trackpad</button>
-          <button type="button" data-mode="desk" class="seg-btn">Desk IMU</button>
+          <button type="button" data-mode="desk" class="seg-btn active">Table / Desk</button>
+          <button type="button" data-mode="trackpad" class="seg-btn">Trackpad</button>
         </div>
       </div>
 
@@ -476,12 +476,13 @@
       </div>
 
       <div class="divider"></div>
-      <div class="section-title">Manual Connection</div>
+      <div class="section-title">Connection</div>
       <div class="setting-group">
         <div class="connect-row" style="margin-top:0">
-          <input id="phoneHostInput" class="text-input" type="text" placeholder="192.168.1.7 or mobimouse.local" />
+          <input id="phoneHostInput" class="text-input" type="text" placeholder="192.168.1.7" />
           <button type="button" class="btn btn-accent" id="phoneConnectBtn">Connect</button>
         </div>
+        <button type="button" class="btn hidden" id="disconnectBtn" style="margin-top:6px;border-color:var(--err);color:var(--err);">Disconnect from Laptop</button>
       </div>
     </div>
   </aside>

@@ -26,7 +26,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            tracking_mode: "trackpad".to_string(),
+            tracking_mode: "desk".to_string(),
             sensitivity: 1.4,
             scroll_speed: 1.0,
             natural_scroll: cfg!(target_os = "macos"),
@@ -38,9 +38,9 @@ impl Default for AppSettings {
             sound_volume: 0.7,
             settings_hold_guard: true,
             haptics_enabled: true,
-            desk_sensitivity: 15000.0,
-            desk_threshold_acc: 0.22,
-            desk_threshold_rot: 0.08,
+            desk_sensitivity: 24000.0,
+            desk_threshold_acc: 0.08,
+            desk_threshold_rot: 0.05,
         }
     }
 }
