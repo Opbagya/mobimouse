@@ -12,7 +12,10 @@
 use crate::{handle_binary, handle_text, AppState};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::Duration;
 use tokio::sync::{broadcast, Mutex};
 use tokio_tungstenite::{connect_async, tungstenite::Message as WsMessage};
@@ -62,7 +65,38 @@ async fn send_json(sink: &Sink, value: Value) {
     let _ = s.send(WsMessage::Text(value.to_string())).await;
 }
 
-async fn close_active(active: &Arc<Mutex<Option<Arc<RTCPeerConnection>>>>) {
+/// Remove one phone from the "connected" count, at most once per session.
+/// webrtc-rs does not reliably fire the data channel's `on_close` when the
+/// peer is closed from our side, so the release must not depend on it.
+fn release_phone(state: &AppState, counted: &Arc<AtomicBool>) {
+    if counted.swap(false, Ordering::SeqCst) {
+        let count = state
+            .connected_phones
+            .fetch_sub(1, Ordering::SeqCst)
+            .saturating_sub(1);
+        let status = serde_json::json!({ "type": "status", "connected_phones": count });
+        let _ = state.broadcast_tx.send(status.to_string());
+    }
+}
+
+/// Releases the phone count whenever a signaling session ends, whatever the
+/// reason (peer closed, socket dead, disconnect, error return).
+struct PhoneGuard {
+    state: AppState,
+    counted: Arc<AtomicBool>,
+}
+
+impl Drop for PhoneGuard {
+    fn drop(&mut self) {
+        release_phone(&self.state, &self.counted);
+    }
+}
+
+async fn close_active(
+    active: &Arc<Mutex<Option<Arc<RTCPeerConnection>>>>,
+    state: &AppState,
+    phone_counted: &Arc<AtomicBool>,
+) {
     // Drop the guard before closing: closing fires the peer-state callback,
     // which also locks `active`. Holding the lock here would deadlock the
     // whole signaling loop.
@@ -70,6 +104,7 @@ async fn close_active(active: &Arc<Mutex<Option<Arc<RTCPeerConnection>>>>) {
     if let Some(pc) = pc {
         let _ = pc.close().await;
     }
+    release_phone(state, phone_counted);
 }
 
 async fn run_session(
@@ -92,6 +127,13 @@ async fn run_session(
     let active: Arc<Mutex<Option<Arc<RTCPeerConnection>>>> = Arc::new(Mutex::new(None));
     // Candidates that arrive before the offer's remote description is applied.
     let pending_remote: Arc<Mutex<Vec<RTCIceCandidateInit>>> = Arc::new(Mutex::new(Vec::new()));
+    // Set once the peer identifies itself as a phone, so the count is added
+    // once and removed exactly once when this session or peer goes away.
+    let phone_counted = Arc::new(AtomicBool::new(false));
+    let _phone_guard = PhoneGuard {
+        state: state.clone(),
+        counted: phone_counted.clone(),
+    };
     let mut last_msg = std::time::Instant::now();
 
     let mut heartbeat = tokio::time::interval(Duration::from_secs(20));
@@ -110,7 +152,7 @@ async fn run_session(
                         serde_json::json!({ "type": "disconnect" }).to_string(),
                     )).await;
                 }
-                close_active(&active).await;
+                close_active(&active, state, &phone_counted).await;
                 return Ok(());
             }
 
@@ -118,7 +160,7 @@ async fn run_session(
                 // The relay answers every control ping, so a silent socket is
                 // a dead socket. Reconnect instead of waiting forever.
                 if last_msg.elapsed() > Duration::from_secs(55) {
-                    close_active(&active).await;
+                    close_active(&active, state, &phone_counted).await;
                     return Err("signaling link went silent".into());
                 }
                 let mut s = sink.lock().await;
@@ -126,7 +168,7 @@ async fn run_session(
                     .await
                     .is_err()
                 {
-                    close_active(&active).await;
+                    close_active(&active, state, &phone_counted).await;
                     return Ok(());
                 }
             }
@@ -134,7 +176,7 @@ async fn run_session(
             incoming = stream.next() => {
                 last_msg = std::time::Instant::now();
                 let Some(Ok(msg)) = incoming else {
-                    close_active(&active).await;
+                    close_active(&active, state, &phone_counted).await;
                     return Ok(());
                 };
                 let WsMessage::Text(txt) = msg else { continue };
@@ -149,15 +191,15 @@ async fn run_session(
                     }
                     "peer-left" => {
                         eprintln!("[signal] phone left");
-                        close_active(&active).await;
+                        close_active(&active, state, &phone_counted).await;
                     }
                     "bye" => {
                         eprintln!("[signal] phone disconnected");
-                        close_active(&active).await;
+                        close_active(&active, state, &phone_counted).await;
                     }
                     "offer" => {
                         if let Some(sdp) = val.get("sdp").and_then(Value::as_str) {
-                            close_active(&active).await;
+                            close_active(&active, state, &phone_counted).await;
                             pending_remote.lock().await.clear();
                             match accept_offer(
                                 sdp,
@@ -165,6 +207,7 @@ async fn run_session(
                                 &sink,
                                 &active,
                                 &pending_remote,
+                                &phone_counted,
                             ).await {
                                 Ok(()) => eprintln!("[signal] answer sent"),
                                 Err(e) => eprintln!("[signal] offer failed: {e}"),
@@ -203,6 +246,7 @@ async fn accept_offer(
     sink: &Sink,
     active: &Arc<Mutex<Option<Arc<RTCPeerConnection>>>>,
     pending_remote: &Arc<Mutex<Vec<RTCIceCandidateInit>>>,
+    phone_counted: &Arc<AtomicBool>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let api = APIBuilder::new().build();
     let pc = Arc::new(
@@ -274,7 +318,9 @@ async fn accept_offer(
     }
 
     let pc_for_dc = pc.clone();
+    let phone_counted_dc = phone_counted.clone();
     pc.on_data_channel(Box::new(move |dc| {
+        let phone_counted = phone_counted_dc.clone();
         let state = state.clone();
         let dc_send = dc.clone();
         let is_phone = Arc::new(Mutex::new(false));
@@ -304,16 +350,21 @@ async fn accept_offer(
             let state_msg = state.clone();
             let dc_reply = dc_send.clone();
             let is_phone_msg = is_phone.clone();
+            let counted_msg = phone_counted.clone();
             dc.on_message(Box::new(move |msg: DataChannelMessage| {
                 let state = state_msg.clone();
                 let dc = dc_reply.clone();
                 let is_phone = is_phone_msg.clone();
+                let counted = counted_msg.clone();
                 Box::pin(async move {
                     if msg.is_string {
                         if let Ok(txt) = std::str::from_utf8(&msg.data) {
                             let mut phone_flag = is_phone.lock().await;
                             if let Some(reply) = handle_text(txt, &state, &mut phone_flag) {
                                 let _ = dc.send_text(reply).await;
+                            }
+                            if *phone_flag {
+                                counted.store(true, Ordering::SeqCst);
                             }
                         }
                     } else {
@@ -325,20 +376,16 @@ async fn accept_offer(
             let state_close = state.clone();
             let is_phone_close = is_phone.clone();
             let keep_pc_close = _keep_pc.clone();
+            let counted_close = phone_counted.clone();
             dc.on_close(Box::new(move || {
                 let state = state_close.clone();
                 let is_phone = is_phone_close.clone();
                 let _keep = keep_pc_close.clone();
+                let counted = counted_close.clone();
                 Box::pin(async move {
                     let _keep = &_keep;
                     if *is_phone.lock().await {
-                        let count = state
-                            .connected_phones
-                            .fetch_sub(1, Ordering::SeqCst)
-                            .saturating_sub(1);
-                        let status =
-                            serde_json::json!({ "type": "status", "connected_phones": count });
-                        let _ = state.broadcast_tx.send(status.to_string());
+                        release_phone(&state, &counted);
                     }
                 })
             }));

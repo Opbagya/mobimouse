@@ -26,7 +26,7 @@ use std::sync::{
     Arc, RwLock,
 };
 use tokio::sync::broadcast;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 const HTTP_PORT: u16 = 8787;
 const HTTPS_PORT: u16 = 8788;
@@ -130,7 +130,17 @@ async fn main() {
         .route("/api/qr.svg", get(api_qr))
         .route("/api/disconnect", axum::routing::post(api_disconnect))
         .route("/ws", get(ws_handler))
-        .layer(CorsLayer::permissive())
+        .layer(
+            // Only the MobiMouse web app may read responses from this laptop.
+            // A random website in the browser cannot fetch the session token
+            // (and therefore cannot control the mouse).
+            CorsLayer::new()
+                .allow_origin(AllowOrigin::predicate(|origin, _| {
+                    allowed_origin(origin.as_bytes())
+                }))
+                .allow_methods(tower_http::cors::Any)
+                .allow_headers(tower_http::cors::Any),
+        )
         .layer(middleware::from_fn(allow_private_network))
         .with_state(state);
 
@@ -285,6 +295,15 @@ fn asset(content: &'static str, mime: &'static str) -> Response {
     (StatusCode::OK, [(header::CONTENT_TYPE, mime)], content).into_response()
 }
 
+/// Origins allowed to read the local receiver's responses.
+fn allowed_origin(origin: &[u8]) -> bool {
+    if origin == b"http://127.0.0.1:8787" || origin == b"http://localhost:8787" {
+        return true;
+    }
+    origin == b"https://mobimouse.pages.dev"
+        || (origin.starts_with(b"https://") && origin.ends_with(b".mobimouse.pages.dev"))
+}
+
 /// Chrome's Private Network Access check: a public website may only call a
 /// service on 127.0.0.1 if that service opts in. This lets the MobiMouse web
 /// hub read the QR code from the local receiver.
@@ -378,8 +397,34 @@ async fn api_qr(State(state): State<AppState>, Query(_q): Query<QrQuery>) -> Res
         .into_response()
 }
 
-async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    headers: axum::http::HeaderMap,
+    State(state): State<AppState>,
+) -> Response {
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !ws_origin_allowed(origin, host) {
+        return (StatusCode::FORBIDDEN, "forbidden").into_response();
+    }
     ws.on_upgrade(move |socket| handle_socket(socket, state))
+}
+
+/// A browser WebSocket carries an Origin that JavaScript cannot forge, so
+/// only page origins that belong to MobiMouse may use the direct LAN socket.
+fn ws_origin_allowed(origin: Option<&str>, host: &str) -> bool {
+    let Some(origin) = origin else { return true };
+    if origin == "https://mobimouse.pages.dev" || origin.ends_with(".mobimouse.pages.dev") {
+        return true;
+    }
+    let authority = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+        .unwrap_or(origin);
+    authority == host
 }
 
 async fn handle_socket(mut socket: WebSocket, state: AppState) {
