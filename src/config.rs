@@ -31,7 +31,7 @@ impl Default for AppSettings {
             scroll_speed: 1.0,
             natural_scroll: cfg!(target_os = "macos"),
             button_height_pct: 42,
-            button_offset_px: 20,
+            button_offset_px: 12,
             scroll_width_pct: 18,
             palm_rejection_px: 40,
             sound_enabled: true,

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smartmouse-pages-v1';
+const CACHE_NAME = 'mobimouse-pages-v3';
 const ASSETS = [
   '/',
   '/styles.css',
@@ -17,7 +17,11 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
 });
 
 self.addEventListener('fetch', (event) => {

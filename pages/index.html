@@ -72,13 +72,13 @@
 
         <div class="phone-mockup">
           <div class="phone-notch"></div>
-          <div class="phone-pad-area">
-            <span>TRACKPAD</span>
-          </div>
           <div class="phone-mock-cluster">
             <div class="pm-btn">L</div>
             <div class="pm-wheel"><span></span></div>
             <div class="pm-btn">R</div>
+          </div>
+          <div class="phone-pad-area">
+            <span>TRACKPAD</span>
           </div>
         </div>
       </div>
@@ -173,8 +173,11 @@
             <button type="button" class="copy-btn" id="copyCmdBtn">Copy</button>
           </div>
 
-          <p class="plain-explain" id="osNote" style="margin-bottom:0">
+          <p class="plain-explain" id="osNote" style="margin-bottom:8px">
             On Mac, grant <strong>Accessibility</strong> permission to Terminal in <em>System Settings → Privacy &amp; Security → Accessibility</em>.
+          </p>
+          <p class="plain-explain" style="margin-bottom:0;font-size:12px;">
+            <strong>Safe &amp; Private:</strong> Permissions are only used to move your cursor locally. Zero data is ever collected or sent to the internet.
           </p>
         </div>
 
@@ -223,7 +226,17 @@
       </svg>
     </button>
 
-    <!-- Center Info / Connect Card / Desk Calibrate -->
+    <!-- Ergonomic Top Button Cluster: Left | Scroll Wheel | Right -->
+    <section class="button-cluster" id="buttonCluster" aria-label="Mouse Buttons">
+      <button type="button" class="mouse-btn" id="leftBtn" aria-label="Left Click">L</button>
+      <div class="scroll-wheel" id="scrollWheel" role="slider" aria-label="Scroll Wheel">
+        <div class="wheel-track" id="wheelTrack"></div>
+        <div class="wheel-indicator"></div>
+      </div>
+      <button type="button" class="mouse-btn" id="rightBtn" aria-label="Right Click">R</button>
+    </section>
+
+    <!-- Lower Trackpad / Connect Card / Desk Calibrate -->
     <div class="surface-center-info">
       <div class="mode-badge" id="modeBadge">TRACKPAD</div>
 
@@ -239,6 +252,9 @@
           <button type="button" class="btn" id="backToHubBtn">Setup Guide</button>
         </div>
         <p style="margin:10px 0 0;font-size:11px;color:var(--text-muted);line-height:1.45;">
+          <strong>Safe &amp; Private:</strong> If your browser asks for local network or motion permission, it only connects your phone to your laptop on the same Wi-Fi. No data is ever collected.
+        </p>
+        <p style="margin:8px 0 0;font-size:11px;color:var(--text-muted);line-height:1.45;">
           <strong>Tip:</strong> Open this page in <strong>Safari</strong> (iPhone) or <strong>Chrome</strong> (Android), then tap <strong>Share → Add to Home Screen</strong> or <strong>⋮ → Install app</strong> so it runs fullscreen without browser bars.
         </p>
       </div>
@@ -247,16 +263,6 @@
         <button type="button" class="calibrate-btn" id="calibrateBtn">Calibrate Sensors (Hold Still)</button>
       </div>
     </div>
-
-    <!-- Ergonomic Center Button Cluster: Left | Scroll Wheel | Right -->
-    <section class="button-cluster" id="buttonCluster" aria-label="Mouse Buttons">
-      <button type="button" class="mouse-btn" id="leftBtn" aria-label="Left Click">L</button>
-      <div class="scroll-wheel" id="scrollWheel" role="slider" aria-label="Scroll Wheel">
-        <div class="wheel-track" id="wheelTrack"></div>
-        <div class="wheel-indicator"></div>
-      </div>
-      <button type="button" class="mouse-btn" id="rightBtn" aria-label="Right Click">R</button>
-    </section>
   </main>
 
   <!-- 3. SHARED SETTINGS DRAWER -->
@@ -341,10 +347,10 @@
 
       <div class="setting-group">
         <div class="row-between">
-          <label for="sBtnOffset">Bottom Offset (Home Bar Guard)</label>
-          <span class="val" id="vBtnOffset">20px</span>
+          <label for="sBtnOffset">Top Offset (Finger Reach)</label>
+          <span class="val" id="vBtnOffset">12px</span>
         </div>
-        <input id="sBtnOffset" type="range" min="0" max="120" step="2" value="20" />
+        <input id="sBtnOffset" type="range" min="0" max="120" step="2" value="12" />
       </div>
 
       <div class="setting-group">
