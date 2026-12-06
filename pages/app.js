@@ -173,8 +173,9 @@ copyCmdBtn.addEventListener('click', () => {
   });
 });
 
-// ── Check Local Receiver on Desktop ──
+// ── Check Local Receiver on Desktop (only when user clicks, avoids immediate Chrome LNA prompt) ──
 async function checkLocalReceiver() {
+  hubReceiverText.textContent = 'Checking...';
   try {
     const res = await fetch('http://127.0.0.1:8787/api/info', { mode: 'cors' });
     if (!res.ok) throw new Error();
@@ -191,10 +192,11 @@ async function checkLocalReceiver() {
     localQrSection.classList.remove('hidden');
   } catch {
     hubDot.className = 'dot';
-    hubReceiverText.textContent = 'Laptop receiver not detected yet';
+    hubReceiverText.textContent = 'Not running yet — run command below';
   }
 }
-checkLocalReceiver();
+
+document.getElementById('hubReceiverBadge').addEventListener('click', checkLocalReceiver);
 
 // ── Wallpaper Customization ──
 function applyWallpaper() {

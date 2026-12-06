@@ -30,10 +30,10 @@
       </div>
 
       <div class="header-actions">
-        <span class="status-badge" id="hubReceiverBadge">
+        <button type="button" class="status-badge" id="hubReceiverBadge" style="cursor:pointer;color:var(--text);">
           <span class="dot" id="hubDot"></span>
-          <span id="hubReceiverText">Checking laptop receiver...</span>
-        </span>
+          <span id="hubReceiverText">Detect Running Receiver</span>
+        </button>
         <button type="button" class="btn hidden" id="installPwaBtn">Install Phone App</button>
         <button type="button" class="btn btn-accent" id="openMouseModeBtn">Open Mouse Mode</button>
       </div>
@@ -81,8 +81,7 @@
       <section class="panel">
         <h3>2. Connect &amp; Install on Phone (iOS &amp; Android)</h3>
         <p class="plain-explain">
-          Open this same website on your phone (using the same Wi-Fi or your phone's hotspot).
-          Tap <strong>Share → Add to Home Screen</strong> on iPhone, or <strong>Install App</strong> on Android.
+          <strong>How to install as an app:</strong> Open <strong>mobimouse.pages.dev</strong> in <strong>Chrome</strong> (Android) or <strong>Safari</strong> (iPhone) — not inside another app's mini-browser. On Android, tap the <strong>⋮ menu → Add to Home screen / Install app</strong>. On iPhone, tap the <strong>Share icon (□↑) → Add to Home Screen</strong>. Once added, it opens fullscreen like a normal app.
         </p>
 
         <label class="plain-explain" for="hubHostInput" style="display:block;margin-bottom:6px;color:var(--text)">
@@ -148,6 +147,9 @@
           <a id="trustCertLink" class="btn hidden" href="#" target="_blank" rel="noopener">Trust Laptop (Tap Once)</a>
           <button type="button" class="btn" id="backToHubBtn">Setup Guide</button>
         </div>
+        <p style="margin:10px 0 0;font-size:11px;color:var(--text-muted);line-height:1.45;">
+          <strong>Tip:</strong> Open this page in <strong>Safari</strong> (iPhone) or <strong>Chrome</strong> (Android), then tap <strong>Share → Add to Home Screen</strong> or <strong>⋮ → Install app</strong> so it runs fullscreen without browser bars.
+        </p>
       </div>
 
       <div class="desk-actions hidden" id="deskActions">
