@@ -68,6 +68,19 @@ struct QrQuery {
 async fn main() {
     let no_open = std::env::args().any(|a| a == "--no-open");
 
+    // If MobiMouse is already running in the background, open its QR/status page instantly and exit
+    if std::net::TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], HTTP_PORT)),
+        std::time::Duration::from_millis(150),
+    )
+    .is_ok()
+    {
+        if !no_open {
+            let _ = open::that(format!("http://127.0.0.1:{HTTP_PORT}/connect"));
+        }
+        return;
+    }
+
     let lan_ip = local_ip_address::local_ip().ok();
     let settings = Arc::new(RwLock::new(load_settings()));
     let mouse_tx = spawn_mouse_thread();
