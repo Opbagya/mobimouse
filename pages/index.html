@@ -45,7 +45,7 @@
           Control your MacBook or Windows PC over Wi-Fi or your phone's hotspot with a fast Rust receiver and zero cables.
         </p>
         <div class="hero-ctas">
-          <a href="#install" class="btn btn-accent">Get Started</a>
+          <button type="button" class="btn btn-accent" id="hubConnectQrBtn">Connect</button>
           <button type="button" class="btn" id="hubSettingsBtn">Customize Phone Layout</button>
         </div>
       </div>
@@ -300,31 +300,19 @@
       <div class="mode-badge" id="modeBadge">TABLE / DESK</div>
 
       <div class="connect-card hidden" id="phoneConnectCard">
-        <h3>Find Your Laptop</h3>
-        <p>Keep both devices on the same Wi-Fi or hotspot.</p>
+        <h3>Connect to Laptop</h3>
+        <p>Open MobiMouse on your laptop, then scan its QR code.</p>
         <div class="scan-btn-wrap" id="scanWrap">
-          <button type="button" class="btn btn-accent" id="scanBtn" style="white-space:nowrap;flex-shrink:0;">
-            <span class="scan-pulse"></span>
-            <span id="scanBtnLabel">Scan</span>
-          </button>
-          <button type="button" class="btn hidden" id="qrScanBtn" style="white-space:nowrap;flex-shrink:0;">Scan QR</button>
+          <button type="button" class="btn btn-accent" id="qrScanBtn" style="white-space:nowrap;flex-shrink:0;">Scan QR</button>
           <button type="button" class="btn" id="backToHubBtn" style="white-space:nowrap;flex-shrink:0;">Setup Guide</button>
         </div>
 
         <p id="scanHint" class="hidden" style="margin:8px 0 0;font-size:11px;color:var(--warn);">
-          No laptop found. Make sure your phone is on the <strong>same Wi-Fi</strong> (or hotspot) as your laptop, or enter its IP in Settings.
+          Camera QR scanner unavailable in this browser. Scan with your phone camera or enter laptop IP in Settings.
         </p>
 
-        <div id="foundDeviceList"></div>
-
-        <div id="trustWrap" class="hidden" style="margin-top:10px;padding:10px;border-radius:10px;background:rgba(255,90,31,0.1);border:1px solid var(--accent);">
-          <div style="font-size:12px;font-weight:600;margin-bottom:4px;">One-time browser approval</div>
-          <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px;">Tap Approve below, then tap <strong>Advanced → Proceed</strong> and return here.</div>
-          <a id="trustCertLink" class="btn btn-accent" href="#" target="_blank" rel="noopener" style="padding:7px 14px;">Approve Laptop</a>
-        </div>
-
         <p style="margin:10px 0 0;font-size:11px;color:var(--text-muted);line-height:1.45;">
-          <strong>Safe &amp; Private:</strong> Only talks between your phone and laptop on your local Wi-Fi. No data is ever collected.
+          <strong>Safe &amp; Encrypted:</strong> Connects directly over your local Wi-Fi using a one-time QR token. Zero data collected.
         </p>
       </div>
 

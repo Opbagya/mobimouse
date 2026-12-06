@@ -1,6 +1,7 @@
 mod config;
 mod mdns;
 mod mouse;
+mod rtc;
 mod tls;
 
 use axum::{
@@ -39,12 +40,13 @@ const MANIFEST_JSON: &str = include_str!("../pages/manifest.webmanifest");
 const ICON_SVG: &str = include_str!("../pages/icon.svg");
 
 #[derive(Clone)]
-struct AppState {
-    mouse_tx: Sender<MouseCommand>,
-    settings: SharedSettings,
-    broadcast_tx: broadcast::Sender<String>,
-    connected_phones: Arc<AtomicUsize>,
-    lan_ip: Option<IpAddr>,
+pub struct AppState {
+    pub mouse_tx: Sender<MouseCommand>,
+    pub settings: SharedSettings,
+    pub broadcast_tx: broadcast::Sender<String>,
+    pub connected_phones: Arc<AtomicUsize>,
+    pub lan_ip: Option<IpAddr>,
+    pub session_id: String,
 }
 
 #[derive(Serialize)]
@@ -86,6 +88,12 @@ async fn main() {
     let mouse_tx = spawn_mouse_thread();
     let (broadcast_tx, _) = broadcast::channel::<String>(64);
     let connected_phones = Arc::new(AtomicUsize::new(0));
+    let session_id: String = {
+        use rand::Rng;
+        const CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        let mut rng = rand::thread_rng();
+        (0..8).map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char).collect()
+    };
 
     let _mdns = lan_ip.and_then(|ip| mdns::start_mdns(HTTP_PORT, ip));
 
@@ -95,7 +103,11 @@ async fn main() {
         broadcast_tx,
         connected_phones,
         lan_ip,
+        session_id: session_id.clone(),
     };
+
+    // Start WebRTC DataChannel peer loop (zero certificate warning!)
+    rtc::spawn_webrtc_loop(session_id.clone(), state.clone());
 
     let app = Router::new()
         .route("/", get(serve_index))
@@ -119,7 +131,7 @@ async fn main() {
         .unwrap_or_else(|| "127.0.0.1".to_string());
     let http_url = format!("http://{ip_str}:{HTTP_PORT}");
     let https_url = format!("https://{ip_str}:{HTTPS_PORT}");
-    let pages_qr_url = format!("https://mobimouse.pages.dev/?host={ip_str}&mode=mouse");
+    let pages_qr_url = format!("https://mobimouse.pages.dev/?s={session_id}&host={ip_str}&mode=mouse");
 
     println!();
     println!("  MobiMouse Receiver (Rust)");
@@ -290,7 +302,7 @@ async fn api_qr(State(state): State<AppState>, Query(_q): Query<QrQuery>) -> Res
         .lan_ip
         .map(|ip| ip.to_string())
         .unwrap_or_else(|| "127.0.0.1".to_string());
-    let url = format!("https://mobimouse.pages.dev/?host={ip_str}&mode=mouse");
+    let url = format!("https://mobimouse.pages.dev/?s={}&host={ip_str}&mode=mouse", state.session_id);
 
     let code = QrCode::new(url.as_bytes()).unwrap();
     let svg_str = code
@@ -364,7 +376,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
     }
 }
 
-fn handle_binary(bin: &[u8], mouse_tx: &Sender<MouseCommand>) {
+pub(crate) fn handle_binary(bin: &[u8], mouse_tx: &Sender<MouseCommand>) {
     if bin.is_empty() {
         return;
     }
@@ -410,7 +422,7 @@ fn handle_binary(bin: &[u8], mouse_tx: &Sender<MouseCommand>) {
     }
 }
 
-fn handle_text(txt: &str, state: &AppState, is_phone: &mut bool) -> Option<String> {
+pub(crate) fn handle_text(txt: &str, state: &AppState, is_phone: &mut bool) -> Option<String> {
     let val: serde_json::Value = serde_json::from_str(txt).ok()?;
     let msg_type = val.get("type")?.as_str()?;
 

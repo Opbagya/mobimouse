@@ -21,6 +21,8 @@ open = "5"
 qrcode = "0.14"
 ureq = { version = "2", features = ["json"] }
 hostname = "0.4"
+webrtc = "0.12"
+rand = "0.8"
 
 [profile.release]
 opt-level = 3
