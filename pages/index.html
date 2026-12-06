@@ -480,7 +480,8 @@
       <div class="divider"></div>
       <div class="section-title">Connection</div>
       <div class="setting-group">
-        <div class="connect-row" style="margin-top:0">
+        <button type="button" class="btn btn-accent" id="settingsScanBtn" style="width:100%;margin-top:0;">Scan QR Code</button>
+        <div class="connect-row hidden" style="margin-top:0;display:none">
           <input id="phoneHostInput" class="text-input" type="text" placeholder="192.168.1.7" />
           <button type="button" class="btn btn-accent" id="phoneConnectBtn">Connect</button>
         </div>
@@ -489,7 +490,6 @@
     </div>
   </aside>
 
-  <script src="/jsQR.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

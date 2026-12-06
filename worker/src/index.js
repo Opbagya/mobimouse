@@ -61,6 +61,13 @@ export class SignalRoom {
   }
 
   async webSocketMessage(ws, message) {
+    // Keep-alive from the laptop: answer it directly so the host can tell a
+    // healthy socket from a dead one without disturbing the phone.
+    if (typeof message === "string" && message.includes('"ping"')) {
+      try { ws.send(JSON.stringify({ type: "pong" })); } catch {}
+      return;
+    }
+
     const tags = this.state.getTags(ws);
     const role = tags[0];
     const otherRole = role === "host" ? "phone" : "host";

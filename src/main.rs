@@ -10,6 +10,7 @@ use axum::{
         Query, State,
     },
     http::{header, StatusCode},
+    middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::get,
     Json, Router,
@@ -130,6 +131,7 @@ async fn main() {
         .route("/api/disconnect", axum::routing::post(api_disconnect))
         .route("/ws", get(ws_handler))
         .layer(CorsLayer::permissive())
+        .layer(middleware::from_fn(allow_private_network))
         .with_state(state);
 
     let ip_str = lan_ip
@@ -228,25 +230,38 @@ async fn serve_connect() -> Html<&'static str> {
   .dot{width:8px;height:8px;border-radius:50%;background:#F5A623}
   .dot.live{background:#2FD07A}
   .ip{margin-top:12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#939AA6}
+  .main-btn{width:100%;padding:14px 18px;border-radius:14px;border:0;background:#FF5A1F;color:#fff;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit}
+  .main-btn:hover{background:#F04E15}
 </style>
 </head>
 <body>
   <div class="card">
-    <div class="head"><img src="/icon.svg" width="28" height="28"><h1>MobiMouse Ready</h1></div>
-    <p>Open <strong>mobimouse.pages.dev</strong> on your phone and tap <strong>Scan</strong>, or scan this QR code.</p>
-    <div class="qr"><img src="/api/qr.svg" alt="QR Code"></div>
-    <div><span class="pill"><span class="dot" id="dot"></span><span id="status">Waiting for phone...</span></span></div>
-    <div id="connectedBanner" style="display:none;margin-top:14px;padding:10px 14px;border-radius:12px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-size:13px;font-weight:600;">Phone Connected — You can minimize this window</div>
-    <button id="disconnectBtn" type="button" style="display:none;margin-top:12px;width:100%;padding:10px 14px;border-radius:12px;background:transparent;border:1px solid #FF5A5F;color:#FF5A5F;font-size:13px;font-weight:600;cursor:pointer;">Disconnect Phone</button>
+    <div class="head"><img src="/icon.svg" width="28" height="28"><h1>MobiMouse</h1></div>
+    <p id="intro">Turn your phone into a wireless mouse for this laptop.</p>
+    <button id="connectBtn" class="main-btn" type="button">Connect Phone</button>
+
+    <div id="pairing" style="display:none">
+      <p style="margin:14px 0 12px;font-size:13px;color:#939AA6;">Scan this QR code with your phone camera, or tap <strong>Scan QR</strong> inside the MobiMouse app.</p>
+      <div class="qr"><img src="/api/qr.svg" alt="QR Code"></div>
+      <div><span class="pill"><span class="dot" id="dot"></span><span id="status">Waiting for phone...</span></span></div>
+      <div id="connectedBanner" style="display:none;margin-top:14px;padding:10px 14px;border-radius:12px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-size:13px;font-weight:600;">Phone Connected — You can minimize this window</div>
+      <button id="disconnectBtn" type="button" style="display:none;margin-top:12px;width:100%;padding:10px 14px;border-radius:12px;background:transparent;border:1px solid #FF5A5F;color:#FF5A5F;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;">Disconnect Phone</button>
+    </div>
+
     <div class="ip" id="ip"></div>
     <div style="margin-top:10px;font-size:11px;color:#6B7280;line-height:1.45;">If macOS asks whether to allow incoming connections, click <strong>Allow</strong>.</div>
   </div>
   <script>
+    const pairing=document.getElementById('pairing'),connectBtn=document.getElementById('connectBtn'),intro=document.getElementById('intro');
+    function showPairing(){
+      connectBtn.style.display='none';intro.style.display='none';pairing.style.display='block';
+    }
     function setConn(n){
       const d=document.getElementById('dot'),s=document.getElementById('status'),b=document.getElementById('connectedBanner'),x=document.getElementById('disconnectBtn');
-      if(n>0){d.classList.add('live');s.textContent=n+' Phone Connected';b.style.display='block';x.style.display='block';}
+      if(n>0){showPairing();d.classList.add('live');s.textContent=n+' Phone Connected';b.style.display='block';x.style.display='block';}
       else{d.classList.remove('live');s.textContent='Waiting for phone...';b.style.display='none';x.style.display='none';}
     }
+    connectBtn.addEventListener('click',()=>{showPairing();document.getElementById('status').textContent='Waiting for phone...';});
     document.getElementById('disconnectBtn').addEventListener('click',()=>{
       fetch('/api/disconnect',{method:'POST'}).catch(()=>{});
       setConn(0);
@@ -268,6 +283,21 @@ async fn serve_trust() -> Html<&'static str> {
 
 fn asset(content: &'static str, mime: &'static str) -> Response {
     (StatusCode::OK, [(header::CONTENT_TYPE, mime)], content).into_response()
+}
+
+/// Chrome's Private Network Access check: a public website may only call a
+/// service on 127.0.0.1 if that service opts in. This lets the MobiMouse web
+/// hub read the QR code from the local receiver.
+async fn allow_private_network(
+    req: axum::http::Request<axum::body::Body>,
+    next: Next,
+) -> Response {
+    let mut res = next.run(req).await;
+    res.headers_mut().insert(
+        header::HeaderName::from_static("access-control-allow-private-network"),
+        header::HeaderValue::from_static("true"),
+    );
+    res
 }
 
 async fn serve_css() -> Response {

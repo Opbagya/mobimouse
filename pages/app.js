@@ -9,6 +9,8 @@ const sound = new MouseSound();
 const fusion = new DeskSensorFusion();
 
 const params = new URLSearchParams(location.search);
+const DEBUG = params.has('debug');
+const dbg = (...a) => { if (DEBUG) console.log('[mm]', Math.round(performance.now()), ...a); };
 const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches || window.navigator.standalone === true;
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.matchMedia('(pointer: coarse)').matches;
 
@@ -242,7 +244,16 @@ async function openDesktopQrModal() {
       } catch {}
     }, 1000);
   } catch {
-    desktopQrBody.innerHTML = '<p style="font-size:13px;color:var(--warn);margin:8px 0;">Local MobiMouse receiver is not running yet. Open <strong>MobiMouse</strong> from Spotlight / Start Menu first.</p>';
+    desktopQrBody.innerHTML = `
+      <p style="font-size:13px;color:var(--text-muted);margin:8px 0 14px;line-height:1.5;">The QR code is shown in the <strong>MobiMouse</strong> window on this laptop. If you closed it, open it again.</p>
+      <button type="button" class="btn btn-accent" id="openLocalBtn" style="width:100%;">Open MobiMouse Window</button>
+    `;
+    const openLocalBtn = document.getElementById('openLocalBtn');
+    if (openLocalBtn) {
+      openLocalBtn.addEventListener('click', () => {
+        window.open('http://127.0.0.1:8787/connect', '_blank', 'noopener');
+      });
+    }
   }
 }
 
@@ -337,6 +348,9 @@ let reconnectTimer = null;
 let connectTimer = null;
 let pendingCandidates = [];
 let closingOnPurpose = false;
+let manualDisconnect = false;
+let reconnectAttempts = 0;
+let wasLive = false;
 
 const SIGNAL_WS = 'wss://mobimouse-signal.onkars.workers.dev/ws';
 
@@ -429,6 +443,30 @@ function markOffline(hint) {
   if (hint) showConnectHint(hint);
 }
 
+// The laptop went away (sleep, Wi-Fi blip, app restart). Try to reconnect
+// quietly a few times with the token we already have, so the user does not
+// have to scan again when the laptop comes back.
+function scheduleReconnect() {
+  if (manualDisconnect || !sessionToken) return;
+  // Retry a session that was working a few times after a drop. A cold start
+  // with an old saved token only gets two quick tries, so a laptop that was
+  // restarted does not leave the phone spinning.
+  const limit = wasLive ? 4 : 2;
+  if (reconnectAttempts >= limit) {
+    reconnectAttempts = 0;
+    localStorage.removeItem('mobimouse_session');
+    sessionToken = '';
+    markOffline('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
+    return;
+  }
+  reconnectAttempts += 1;
+  setStatus('linking', reconnectAttempts === 1 ? 'Reconnecting' : `Reconnecting (${reconnectAttempts}/${limit})`, '--ms');
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => {
+    if (!manualDisconnect && sessionToken && !isTransportOpen()) connectWebRTC(sessionToken);
+  }, 1500);
+}
+
 function closeAllTransports() {
   closingOnPurpose = true;
   clearTimeout(reconnectTimer);
@@ -503,8 +541,12 @@ function connectWebRTC(sid) {
     rtcDc = dc;
 
     dc.onopen = () => {
+      dbg('datachannel open');
       clearTimeout(connectTimer);
       clearConnectHint();
+      manualDisconnect = false;
+      reconnectAttempts = 0;
+      wasLive = true;
       setStatus('live', 'Live', '--ms');
       phoneConnectCard.classList.add('hidden');
       disconnectBtn.classList.remove('hidden');
@@ -518,11 +560,7 @@ function connectWebRTC(sid) {
     };
 
     dc.onclose = () => {
-      if (!closingOnPurpose) {
-        localStorage.removeItem('mobimouse_session');
-        sessionToken = '';
-        markOffline('Laptop disconnected. Open MobiMouse on your computer and scan the new QR.');
-      }
+      if (!closingOnPurpose) scheduleReconnect();
     };
 
     pc.onicecandidate = (ev) => {
@@ -533,6 +571,7 @@ function connectWebRTC(sid) {
 
     pc.onconnectionstatechange = () => {
       if (!pc) return;
+      dbg('pc', pc.connectionState, 'ice', pc.iceConnectionState);
       if (pc.connectionState === 'failed') {
         fail('Could not reach your laptop. Make sure both devices are on the same Wi-Fi and scan again.');
       }
@@ -548,6 +587,7 @@ function connectWebRTC(sid) {
       const peer = ensurePeer();
       const offer = await peer.createOffer();
       await peer.setLocalDescription(offer);
+      dbg('offer sent, cands in sdp:', (offer.sdp.match(/a=candidate/g) || []).length);
       if (socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: 'offer', sdp: offer.sdp }));
       }
@@ -565,7 +605,10 @@ function connectWebRTC(sid) {
     sendOffer();
   }
 
+  if (DEBUG) window.__mm = () => ({ pc, dc: rtcDc && rtcDc.readyState, ice: pc && pc.iceConnectionState });
+
   socket.onopen = () => {
+    dbg('signal open');
     setStatus('linking', 'Linking', '--ms');
   };
 
@@ -574,14 +617,20 @@ function connectWebRTC(sid) {
     try { msg = JSON.parse(ev.data); } catch { return; }
 
     if (msg.type === 'room') {
+      dbg('room, peer:', msg.peer);
       peerReady = !!msg.peer;
       if (peerReady) {
         clearConnectHint();
         sendOffer();
       } else {
         showConnectHint('Looking for your laptop… open MobiMouse on it if it is not running.');
+        clearTimeout(connectTimer);
+        connectTimer = setTimeout(() => {
+          if (!isTransportOpen()) fail('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
+        }, 4000);
       }
     } else if (msg.type === 'peer-joined') {
+      dbg('peer joined');
       peerReady = true;
       clearConnectHint();
       if (offered) restartOffer(); else sendOffer();
@@ -589,6 +638,7 @@ function connectWebRTC(sid) {
       try {
         await pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
         answerSet = true;
+        dbg('answer set, cands:', (msg.sdp.match(/a=candidate/g) || []).length);
         for (const c of pendingCandidates) {
           try { await pc.addIceCandidate(c); } catch {}
         }
@@ -602,8 +652,16 @@ function connectWebRTC(sid) {
       } else {
         pendingCandidates.push(msg.candidate);
       }
+    } else if (msg.type === 'disconnect') {
+      manualDisconnect = true;
+      reconnectAttempts = 0;
+      wasLive = false;
+      clearTimeout(reconnectTimer);
+      localStorage.removeItem('mobimouse_session');
+      sessionToken = '';
+      fail('Disconnected from laptop. Scan the QR code to reconnect.');
     } else if (msg.type === 'peer-left' || msg.type === 'bye') {
-      fail('Laptop disconnected.');
+      fail('Laptop disconnected. Trying to reconnect…');
     }
   };
 
@@ -612,8 +670,8 @@ function connectWebRTC(sid) {
   };
 
   socket.onclose = () => {
-    if (!closingOnPurpose && !isTransportOpen()) {
-      fail('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
+    if (!closingOnPurpose && !isTransportOpen() && !manualDisconnect) {
+      scheduleReconnect();
     }
   };
 
@@ -678,6 +736,9 @@ phoneConnectBtn.addEventListener('click', () => {
 });
 
 disconnectBtn.addEventListener('click', () => {
+  manualDisconnect = true;
+  reconnectAttempts = 0;
+  wasLive = false;
   closeAllTransports();
   localStorage.removeItem('mobimouse_session');
   sessionToken = '';
@@ -715,6 +776,9 @@ function handleScannedValue(raw) {
   }
   if (sid) {
     stopQrCam();
+    manualDisconnect = false;
+    reconnectAttempts = 0;
+    wasLive = false;
     connectWebRTC(sid);
     return true;
   }
@@ -728,12 +792,35 @@ function handleScannedValue(raw) {
 
 qrCloseBtn.addEventListener('click', stopQrCam);
 
-qrScanBtn.addEventListener('click', async () => {
+// The QR decoder is ~250 KB and is only needed when the user opens the
+// scanner, so it is loaded on demand instead of slowing down every connect.
+let jsQrLoading = null;
+function loadJsQR() {
+  if (typeof window.jsQR === 'function') return Promise.resolve(true);
+  if (jsQrLoading) return jsQrLoading;
+  jsQrLoading = new Promise((resolve) => {
+    const el = document.createElement('script');
+    el.src = '/jsQR.js';
+    el.onload = () => resolve(typeof window.jsQR === 'function');
+    el.onerror = () => resolve(false);
+    document.head.appendChild(el);
+  });
+  return jsQrLoading;
+}
+
+async function startQrScanner() {
   clearConnectHint();
   scanHint.classList.add('hidden');
   const hasNative = 'BarcodeDetector' in window;
-  const hasJsQr = typeof window.jsQR === 'function';
-  if (!navigator.mediaDevices?.getUserMedia || (!hasNative && !hasJsQr)) {
+  let hasJsQr = typeof window.jsQR === 'function';
+  if (!navigator.mediaDevices?.getUserMedia) {
+    scanHint.classList.remove('hidden');
+    return;
+  }
+  if (!hasNative && !hasJsQr) {
+    hasJsQr = await loadJsQR();
+  }
+  if (!hasNative && !hasJsQr) {
     scanHint.classList.remove('hidden');
     return;
   }
@@ -744,8 +831,8 @@ qrScanBtn.addEventListener('click', async () => {
     });
     qrVideo.srcObject = qrStream;
     qrVideo.setAttribute('playsinline', 'true');
-    await qrVideo.play();
     qrCamWrap.classList.remove('hidden');
+    await qrVideo.play();
 
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -776,7 +863,16 @@ qrScanBtn.addEventListener('click', async () => {
   } catch {
     scanHint.classList.remove('hidden');
   }
-});
+}
+
+qrScanBtn.addEventListener('click', startQrScanner);
+const settingsScanBtn = document.getElementById('settingsScanBtn');
+if (settingsScanBtn) {
+  settingsScanBtn.addEventListener('click', () => {
+    closeSettings();
+    startQrScanner();
+  });
+}
 
 if (sessionToken && isMobile) {
   connectWebRTC(sessionToken);

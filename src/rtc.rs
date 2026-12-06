@@ -63,7 +63,11 @@ async fn send_json(sink: &Sink, value: Value) {
 }
 
 async fn close_active(active: &Arc<Mutex<Option<Arc<RTCPeerConnection>>>>) {
-    if let Some(pc) = active.lock().await.take() {
+    // Drop the guard before closing: closing fires the peer-state callback,
+    // which also locks `active`. Holding the lock here would deadlock the
+    // whole signaling loop.
+    let pc = { active.lock().await.take() };
+    if let Some(pc) = pc {
         let _ = pc.close().await;
     }
 }
@@ -73,12 +77,22 @@ async fn run_session(
     state: &AppState,
     disconnect_rx: &mut broadcast::Receiver<()>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let (ws, _) = connect_async(url).await?;
+    let ws = match tokio::time::timeout(
+        Duration::from_secs(10),
+        connect_async(url),
+    )
+    .await
+    {
+        Ok(Ok((ws, _))) => ws,
+        Ok(Err(e)) => return Err(format!("connect failed: {e}").into()),
+        Err(_) => return Err("connect timed out".into()),
+    };
     let (sink, mut stream) = ws.split();
     let sink: Sink = Arc::new(Mutex::new(sink));
     let active: Arc<Mutex<Option<Arc<RTCPeerConnection>>>> = Arc::new(Mutex::new(None));
     // Candidates that arrive before the offer's remote description is applied.
     let pending_remote: Arc<Mutex<Vec<RTCIceCandidateInit>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut last_msg = std::time::Instant::now();
 
     let mut heartbeat = tokio::time::interval(Duration::from_secs(20));
     heartbeat.tick().await;
@@ -88,15 +102,25 @@ async fn run_session(
             biased;
 
             _ = disconnect_rx.recv() => {
+                // Tell the phone first, so it knows this was intentional and
+                // does not silently reconnect.
+                {
+                    let mut s = sink.lock().await;
+                    let _ = s.send(WsMessage::Text(
+                        serde_json::json!({ "type": "disconnect" }).to_string(),
+                    )).await;
+                }
                 close_active(&active).await;
-                let mut s = sink.lock().await;
-                let _ = s.send(WsMessage::Text(
-                    serde_json::json!({ "type": "bye" }).to_string(),
-                )).await;
                 return Ok(());
             }
 
             _ = heartbeat.tick() => {
+                // The relay answers every control ping, so a silent socket is
+                // a dead socket. Reconnect instead of waiting forever.
+                if last_msg.elapsed() > Duration::from_secs(55) {
+                    close_active(&active).await;
+                    return Err("signaling link went silent".into());
+                }
                 let mut s = sink.lock().await;
                 if s.send(WsMessage::Text("{\"type\":\"ping\"}".to_string()))
                     .await
@@ -108,6 +132,7 @@ async fn run_session(
             }
 
             incoming = stream.next() => {
+                last_msg = std::time::Instant::now();
                 let Some(Ok(msg)) = incoming else {
                     close_active(&active).await;
                     return Ok(());
@@ -155,8 +180,8 @@ async fn run_session(
                             username_fragment: c.get("usernameFragment").and_then(Value::as_str).map(str::to_string),
                         };
                         if !init.candidate.is_empty() {
-                            let guard = active.lock().await;
-                            if let Some(pc) = guard.as_ref() {
+                            let pc = { active.lock().await.clone() };
+                            if let Some(pc) = pc {
                                 if pc.remote_description().await.is_none() {
                                     pending_remote.lock().await.push(init);
                                 } else if let Err(e) = pc.add_ice_candidate(init).await {
