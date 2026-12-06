@@ -63,6 +63,7 @@ const phoneConnectBtn = document.getElementById('phoneConnectBtn');
 const scanWrap = document.getElementById('scanWrap');
 const scanBtn = document.getElementById('scanBtn');
 const scanBtnLabel = document.getElementById('scanBtnLabel');
+const scanHint = document.getElementById('scanHint');
 const foundDeviceBox = document.getElementById('foundDeviceBox');
 const foundDeviceName = document.getElementById('foundDeviceName');
 const foundConnectBtn = document.getElementById('foundConnectBtn');
@@ -338,9 +339,12 @@ function connectToHost(host) {
 
   statusDot.className = 'dot';
   statusText.textContent = 'Linking';
-  if (useSecure) {
+  const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(targetHost);
+  if (useSecure && isIp) {
     trustCertLink.href = `https://${targetHost}:8788/trust`;
     trustWrap.classList.remove('hidden');
+  } else {
+    trustWrap.classList.add('hidden');
   }
 
   ws = new WebSocket(`${proto}//${targetHost}:${port}/ws`);
@@ -408,7 +412,9 @@ function probeHost(host, timeoutMs = 1800) {
 scanBtn.addEventListener('click', async () => {
   scanWrap.classList.add('scanning');
   scanBtnLabel.textContent = 'Scanning...';
+  scanHint.classList.add('hidden');
   foundDeviceBox.classList.add('hidden');
+  trustWrap.classList.add('hidden');
 
   const candidates = [];
   if (targetHost) candidates.push(targetHost);
@@ -423,18 +429,13 @@ scanBtn.addEventListener('click', async () => {
   }
 
   scanWrap.classList.remove('scanning');
+  scanBtnLabel.textContent = 'Scan';
   if (found) {
     discoveredHost = found;
     foundDeviceName.textContent = found;
     foundDeviceBox.classList.remove('hidden');
-    if (location.protocol === 'https:') {
-      trustCertLink.href = `https://${found}:8788/trust`;
-      trustWrap.classList.remove('hidden');
-    }
-    scanBtnLabel.textContent = 'Scan Again';
   } else {
-    scanBtnLabel.textContent = 'Not Found — Scan QR or Use Settings';
-    setTimeout(() => (scanBtnLabel.textContent = 'Scan for Laptop'), 2600);
+    scanHint.classList.remove('hidden');
   }
 });
 

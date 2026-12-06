@@ -22,7 +22,7 @@
   <div class="hub-view" id="hubView">
     <header class="hub-header">
       <div class="brand">
-        <button type="button" class="btn hidden" id="hubBackBtn" style="padding:7px 12px;">← Back</button>
+        <button type="button" class="btn hidden" id="hubBackBtn" style="padding:7px 14px;">Back</button>
         <img src="/icon.svg" width="32" height="32" alt="MobiMouse" />
         <span class="brand-name">MobiMouse</span>
       </div>
@@ -276,16 +276,20 @@
         <h3>Find Your Laptop</h3>
         <p>Keep both devices on the same Wi-Fi or hotspot, then tap Scan.</p>
         <div class="scan-btn-wrap" id="scanWrap">
-          <button type="button" class="btn btn-accent" id="scanBtn">
+          <button type="button" class="btn btn-accent" id="scanBtn" style="white-space:nowrap;flex-shrink:0;">
             <span class="scan-pulse"></span>
-            <span id="scanBtnLabel">Scan for Laptop</span>
+            <span id="scanBtnLabel">Scan</span>
           </button>
-          <button type="button" class="btn" id="backToHubBtn">Setup Guide</button>
+          <button type="button" class="btn" id="backToHubBtn" style="white-space:nowrap;flex-shrink:0;">Setup Guide</button>
         </div>
+
+        <p id="scanHint" class="hidden" style="margin:8px 0 0;font-size:11px;color:var(--warn);">
+          Not found automatically. Scan the QR code in your laptop terminal, or enter its IP in Settings.
+        </p>
 
         <div class="found-device hidden" id="foundDeviceBox">
           <div>
-            <div style="font-size:13px;font-weight:600;" id="foundDeviceName">mobimouse.local</div>
+            <div style="font-size:13px;font-weight:600;" id="foundDeviceName">Laptop</div>
             <div style="font-size:11px;color:var(--text-muted);">Ready on your network</div>
           </div>
           <button type="button" class="btn btn-accent" id="foundConnectBtn" style="padding:7px 14px;">Connect</button>
@@ -310,7 +314,7 @@
   <aside class="settings-sheet hidden" id="settingsSheet" aria-label="Settings">
     <div class="sheet-header">
       <div style="display:flex;align-items:center;gap:10px;">
-        <button type="button" class="btn" id="settingsBackBtn" style="padding:6px 11px;">← Back</button>
+        <button type="button" class="btn" id="settingsBackBtn" style="padding:6px 12px;">Back</button>
         <h2>Settings</h2>
       </div>
       <div style="display:flex;gap:8px;">

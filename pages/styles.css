@@ -450,9 +450,12 @@ html, body {
 }
 
 @media (max-width: 780px) {
-  .hero-split { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .hero-split { grid-template-columns: minmax(0, 1fr); gap: 28px; padding-bottom: 28px; }
   .feature-rows { grid-template-columns: minmax(0, 1fr); }
-  .phone-mockup { right: 8px; }
+  .nav-link { display: none; }
+  .showcase-stage { min-height: 230px; padding-right: 12px; }
+  .mac-window { max-width: calc(100% - 24px); margin-right: auto; }
+  .phone-mockup { right: 0; bottom: -8px; width: 108px; height: 190px; }
 }
 
 .hub-grid {
