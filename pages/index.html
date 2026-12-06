@@ -210,15 +210,15 @@
     <div class="top-bar">
       <div class="status-badge" id="statusPill">
         <span class="dot" id="statusDot"></span>
-        <span id="statusText">Not Connected</span>
+        <span id="statusText">Offline</span>
         <span class="latency-text" id="latencyText">--ms</span>
       </div>
 
       <button type="button" class="pill-btn" id="gameModeBtn" title="Hide navigation bar (Game Mode)">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
           <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
         </svg>
-        <span id="gameModeLabel">Game Mode</span>
+        <span id="gameModeLabel">Lock</span>
       </button>
     </div>
 
@@ -273,21 +273,30 @@
       <div class="mode-badge" id="modeBadge">TRACKPAD</div>
 
       <div class="connect-card hidden" id="phoneConnectCard">
-        <h3>Connect to Laptop</h3>
-        <p>Enter the IP shown on your laptop, then tap Trust if connecting over HTTPS.</p>
-        <div class="connect-row">
-          <input id="phoneHostInput" class="text-input" type="text" placeholder="192.168.1.7" />
-          <button type="button" class="btn btn-accent" id="phoneConnectBtn">Go</button>
-        </div>
-        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
-          <a id="trustCertLink" class="btn hidden" href="#" target="_blank" rel="noopener">Trust Laptop (Tap Once)</a>
+        <h3>Find Your Laptop</h3>
+        <p>Keep both devices on the same Wi-Fi or hotspot, then tap Scan.</p>
+        <div class="scan-btn-wrap" id="scanWrap">
+          <button type="button" class="btn btn-accent" id="scanBtn">
+            <span class="scan-pulse"></span>
+            <span id="scanBtnLabel">Scan for Laptop</span>
+          </button>
           <button type="button" class="btn" id="backToHubBtn">Setup Guide</button>
         </div>
+
+        <div class="found-device hidden" id="foundDeviceBox">
+          <div>
+            <div style="font-size:13px;font-weight:600;" id="foundDeviceName">mobimouse.local</div>
+            <div style="font-size:11px;color:var(--text-muted);">Ready on your network</div>
+          </div>
+          <button type="button" class="btn btn-accent" id="foundConnectBtn" style="padding:7px 14px;">Connect</button>
+        </div>
+
+        <div id="trustWrap" class="hidden" style="margin-top:10px;">
+          <a id="trustCertLink" class="btn" href="#" target="_blank" rel="noopener">Trust Laptop (Tap Once)</a>
+        </div>
+
         <p style="margin:10px 0 0;font-size:11px;color:var(--text-muted);line-height:1.45;">
-          <strong>Safe &amp; Private:</strong> If your browser asks for local network or motion permission, it only connects your phone to your laptop on the same Wi-Fi. No data is ever collected.
-        </p>
-        <p style="margin:8px 0 0;font-size:11px;color:var(--text-muted);line-height:1.45;">
-          <strong>Tip:</strong> Open this page in <strong>Safari</strong> (iPhone) or <strong>Chrome</strong> (Android), then tap <strong>Share → Add to Home Screen</strong> or <strong>⋮ → Install app</strong> so it runs fullscreen without browser bars.
+          <strong>Safe &amp; Private:</strong> Only talks between your phone and laptop on your local Wi-Fi. No data is ever collected.
         </p>
       </div>
 
@@ -437,6 +446,15 @@
           <div class="toggle-sub">Subtle pulse on clicks</div>
         </div>
         <input type="checkbox" id="sHaptics" class="switch" checked />
+      </div>
+
+      <div class="divider"></div>
+      <div class="section-title">Manual Connection</div>
+      <div class="setting-group">
+        <div class="connect-row" style="margin-top:0">
+          <input id="phoneHostInput" class="text-input" type="text" placeholder="192.168.1.7 or mobimouse.local" />
+          <button type="button" class="btn btn-accent" id="phoneConnectBtn">Connect</button>
+        </div>
       </div>
     </div>
   </aside>

@@ -60,6 +60,13 @@ const modeBadge = document.getElementById('modeBadge');
 const phoneConnectCard = document.getElementById('phoneConnectCard');
 const phoneHostInput = document.getElementById('phoneHostInput');
 const phoneConnectBtn = document.getElementById('phoneConnectBtn');
+const scanWrap = document.getElementById('scanWrap');
+const scanBtn = document.getElementById('scanBtn');
+const scanBtnLabel = document.getElementById('scanBtnLabel');
+const foundDeviceBox = document.getElementById('foundDeviceBox');
+const foundDeviceName = document.getElementById('foundDeviceName');
+const foundConnectBtn = document.getElementById('foundConnectBtn');
+const trustWrap = document.getElementById('trustWrap');
 const trustCertLink = document.getElementById('trustCertLink');
 const backToHubBtn = document.getElementById('backToHubBtn');
 const deskActions = document.getElementById('deskActions');
@@ -330,10 +337,10 @@ function connectToHost(host) {
   const proto = useSecure ? 'wss:' : 'ws:';
 
   statusDot.className = 'dot';
-  statusText.textContent = 'Connecting...';
+  statusText.textContent = 'Linking';
   if (useSecure) {
     trustCertLink.href = `https://${targetHost}:8788/trust`;
-    trustCertLink.classList.remove('hidden');
+    trustWrap.classList.remove('hidden');
   }
 
   ws = new WebSocket(`${proto}//${targetHost}:${port}/ws`);
@@ -341,7 +348,7 @@ function connectToHost(host) {
 
   ws.onopen = () => {
     statusDot.className = 'dot connected';
-    statusText.textContent = 'Connected';
+    statusText.textContent = 'Live';
     phoneConnectCard.classList.add('hidden');
     ws.send(JSON.stringify({ type: 'hello', role: 'phone' }));
   };
@@ -362,7 +369,7 @@ function connectToHost(host) {
 
   ws.onclose = () => {
     statusDot.className = 'dot error';
-    statusText.textContent = 'Disconnected';
+    statusText.textContent = 'Offline';
     latencyText.textContent = '--ms';
     phoneConnectCard.classList.remove('hidden');
     reconnectTimer = setTimeout(() => connectToHost(targetHost), 2000);
@@ -371,7 +378,72 @@ function connectToHost(host) {
   ws.onerror = () => ws.close();
 }
 
-phoneConnectBtn.addEventListener('click', () => connectToHost(phoneHostInput.value));
+phoneConnectBtn.addEventListener('click', () => {
+  closeSettings();
+  connectToHost(phoneHostInput.value);
+});
+
+// ── LocalSend-style Scan for Laptop on Same Network ──
+let discoveredHost = '';
+
+function probeHost(host, timeoutMs = 1800) {
+  return new Promise((resolve) => {
+    const useSecure = location.protocol === 'https:';
+    const port = useSecure ? 8788 : 8787;
+    const proto = useSecure ? 'wss:' : 'ws:';
+    let done = false;
+    const timer = setTimeout(() => {
+      if (!done) { done = true; try { testWs.close(); } catch {} resolve(false); }
+    }, timeoutMs);
+    const testWs = new WebSocket(`${proto}//${host}:${port}/ws`);
+    testWs.onopen = () => {
+      if (!done) { done = true; clearTimeout(timer); testWs.close(); resolve(true); }
+    };
+    testWs.onerror = () => {
+      if (!done) { done = true; clearTimeout(timer); resolve(false); }
+    };
+  });
+}
+
+scanBtn.addEventListener('click', async () => {
+  scanWrap.classList.add('scanning');
+  scanBtnLabel.textContent = 'Scanning...';
+  foundDeviceBox.classList.add('hidden');
+
+  const candidates = [];
+  if (targetHost) candidates.push(targetHost);
+  if (!candidates.includes('mobimouse.local')) candidates.push('mobimouse.local');
+
+  let found = '';
+  for (const h of candidates) {
+    if (await probeHost(h)) {
+      found = h;
+      break;
+    }
+  }
+
+  scanWrap.classList.remove('scanning');
+  if (found) {
+    discoveredHost = found;
+    foundDeviceName.textContent = found;
+    foundDeviceBox.classList.remove('hidden');
+    scanBtnLabel.textContent = 'Scan Again';
+  } else {
+    // Show mobimouse.local with Trust helper in case HTTPS cert isn't trusted yet
+    discoveredHost = targetHost || 'mobimouse.local';
+    foundDeviceName.textContent = discoveredHost;
+    foundDeviceBox.classList.remove('hidden');
+    if (location.protocol === 'https:') {
+      trustCertLink.href = `https://${discoveredHost}:8788/trust`;
+      trustWrap.classList.remove('hidden');
+    }
+    scanBtnLabel.textContent = 'Scan Again';
+  }
+});
+
+foundConnectBtn.addEventListener('click', () => {
+  if (discoveredHost) connectToHost(discoveredHost);
+});
 
 if (targetHost) {
   connectToHost(targetHost);
@@ -635,7 +707,7 @@ async function toggleGameMode() {
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
     gameModeActive = false;
     gameModeBtn.classList.remove('active');
-    gameModeLabel.textContent = 'Game Mode';
+    gameModeLabel.textContent = 'Lock';
   }
 }
 
@@ -655,7 +727,7 @@ document.addEventListener('fullscreenchange', () => {
   if (!document.fullscreenElement && gameModeActive) {
     gameModeActive = false;
     gameModeBtn.classList.remove('active');
-    gameModeLabel.textContent = 'Game Mode';
+    gameModeLabel.textContent = 'Lock';
   }
 });
 
