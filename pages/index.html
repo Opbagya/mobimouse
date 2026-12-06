@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="MobiMouse" />
   <meta name="theme-color" content="#111315" />
-  <title>MobiMouse — Phone as a Wireless Mouse</title>
+  <title>MobiMouse — Turn Your Phone Into a Wireless Mouse</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
@@ -18,86 +18,177 @@
   <div class="wallpaper-layer" id="wallpaperLayer"></div>
   <div class="wallpaper-dim" id="wallpaperDim"></div>
 
-  <!-- 1. DESKTOP / SETUP HUB VIEW -->
+  <!-- 1. DESKTOP LANDING & SETUP HUB -->
   <div class="hub-view" id="hubView">
     <header class="hub-header">
       <div class="brand">
-        <img src="/icon.svg" width="34" height="34" alt="MobiMouse" />
-        <div>
-          <h1>MobiMouse</h1>
-          <div class="brand-sub">iPhone &amp; Android wireless mouse</div>
-        </div>
+        <img src="/icon.svg" width="32" height="32" alt="MobiMouse" />
+        <span class="brand-name">MobiMouse</span>
       </div>
 
-      <div class="header-actions">
-        <button type="button" class="status-badge" id="hubReceiverBadge" style="cursor:pointer;color:var(--text);">
-          <span class="dot" id="hubDot"></span>
-          <span id="hubReceiverText">Detect Running Receiver</span>
-        </button>
-        <button type="button" class="btn hidden" id="installPwaBtn">Install Phone App</button>
-        <button type="button" class="btn btn-accent" id="openMouseModeBtn">Open Mouse Mode</button>
-      </div>
+      <nav class="header-actions" aria-label="Primary">
+        <a class="nav-link" href="#features">Features</a>
+        <a class="nav-link" href="#install">Install</a>
+        <a class="nav-link" href="https://github.com/Opbagya/mobimouse" target="_blank" rel="noopener">GitHub</a>
+        <button type="button" class="btn hidden" id="installPwaBtn">Install App</button>
+      </nav>
     </header>
 
-    <section class="hero-intro">
-      <h2>One website. No app store needed.</h2>
-      <p>
-        Built with a fast Rust receiver for your laptop and a lightweight web app for your phone.
-        Connect both to the same Wi-Fi or your phone's hotspot and start moving your cursor.
-      </p>
+    <!-- Editorial Hero + macOS / iPhone Showcase -->
+    <section class="hero-split">
+      <div class="hero-copy">
+        <h1>Your phone, now a precision wireless mouse.</h1>
+        <p class="hero-lead">
+          Control your MacBook or Windows PC over Wi-Fi or your phone's hotspot.
+          Powered by a fast Rust receiver on your laptop and an installable web app on your phone—zero cables, zero app store.
+        </p>
+        <div class="hero-ctas">
+          <a href="#install" class="btn btn-accent">Get Started</a>
+          <button type="button" class="btn" id="hubSettingsBtn">Customize Phone Layout</button>
+        </div>
+      </div>
+
+      <!-- macOS + Phone Hardware Showcase -->
+      <div class="showcase-stage" aria-hidden="true">
+        <div class="mac-window">
+          <div class="mac-titlebar">
+            <span class="mac-dot r"></span>
+            <span class="mac-dot y"></span>
+            <span class="mac-dot g"></span>
+            <span class="mac-title">macOS Desktop — 4ms latency</span>
+          </div>
+          <div class="mac-canvas">
+            <div class="mac-doc-line w70"></div>
+            <div class="mac-doc-line w45"></div>
+            <div class="mac-doc-grid">
+              <div class="mac-tile"></div>
+              <div class="mac-tile active"></div>
+            </div>
+            <svg class="mac-cursor" viewBox="0 0 24 24" width="22" height="22">
+              <path d="M4 2l14 10.5-6.2 1.3-3.1 5.7L4 2z" fill="#F5F5F2" stroke="#111315" stroke-width="1.5"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="phone-mockup">
+          <div class="phone-notch"></div>
+          <div class="phone-pad-area">
+            <span>TRACKPAD</span>
+          </div>
+          <div class="phone-mock-cluster">
+            <div class="pm-btn">L</div>
+            <div class="pm-wheel"><span></span></div>
+            <div class="pm-btn">R</div>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <div class="hub-grid">
-      <!-- Step 1: Laptop Receiver -->
-      <section class="panel">
-        <h3>1. Get the Laptop Helper (Windows &amp; Mac)</h3>
-        <p class="plain-explain">
-          <strong>Why do I need this?</strong> Web browsers lock websites inside a safety box so random sites can't hijack your mouse. This tiny Rust helper is the safe bridge that actually moves your laptop's arrow when your phone tells it to.
-        </p>
+    <!-- Features Section (Asymmetric, Minimal) -->
+    <section class="features-section" id="features">
+      <div class="section-head">
+        <h2>Built to feel like real hardware.</h2>
+        <p>Every detail is tuned for zero lag, big or small hands, and zero accidental taps.</p>
+      </div>
 
-        <div class="os-tabs">
-          <button type="button" class="tab-btn active" data-os="mac">macOS</button>
-          <button type="button" class="tab-btn" data-os="win">Windows</button>
+      <div class="feature-rows">
+        <div class="feature-item">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+          </div>
+          <div>
+            <h3>Trackpad &amp; Desk IMU Modes</h3>
+            <p>Glide your finger like a MacBook trackpad, or switch to Desk IMU to slide your phone on the table like a physical mouse.</p>
+          </div>
         </div>
 
-        <div class="cmd-box">
-          <code id="installCmd">curl -fsSL https://raw.githubusercontent.com/Opbagya/mobimouse/main/install.sh | sh</code>
-          <button type="button" class="copy-btn" id="copyCmdBtn">Copy</button>
+        <div class="feature-item">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><line x1="12" y1="8" x2="12" y2="16"/></svg>
+          </div>
+          <div>
+            <h3>Smooth Inertial Scroll Wheel</h3>
+            <p>Flick the center wheel for buttery momentum scrolling with crisp mechanical sound ticks—or mute audio anytime in settings.</p>
+          </div>
         </div>
 
-        <p class="plain-explain" id="osNote">
-          On Mac, grant <strong>Accessibility</strong> permission to Terminal in System Settings so it can move the cursor.
-        </p>
+        <div class="feature-item">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M3 12h18"/></svg>
+          </div>
+          <div>
+            <h3>Adjustable for Any Hand Size</h3>
+            <p>Resize Left/Right button height, scroll wheel width, and bottom margin so your thumb never hits the phone's home bar.</p>
+          </div>
+        </div>
 
-        <div id="localQrSection" class="hidden">
-          <div class="qr-box" id="localQrBox"></div>
-          <p class="plain-explain" style="margin-bottom:0">
-            Receiver detected! Scan this on your phone or open <code id="localShareUrl"></code>
+        <div class="feature-item">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </div>
+          <div>
+            <h3>Palm Rejection &amp; Game Mode</h3>
+            <p>Ignores accidental palm touches, hides Android's bottom navigation buttons in fullscreen, and guards corner settings with a hold-to-open ring.</p>
+          </div>
+        </div>
+
+        <div class="feature-item">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+          </div>
+          <div>
+            <h3>Custom Wallpaper</h3>
+            <p>Pick a matte color or upload any photo from your phone as your mouse background with adjustable dimming.</p>
+          </div>
+        </div>
+
+        <div class="feature-item">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></svg>
+          </div>
+          <div>
+            <h3>Same Wi-Fi or Hotspot</h3>
+            <p>Works anywhere—home Wi-Fi, office network, or your phone's mobile hotspot—with a binary Rust WebSocket for near-zero lag.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2-Step Install Section -->
+    <section class="install-section" id="install">
+      <div class="hub-grid">
+        <div class="panel">
+          <h3>1. Install on Mac or Windows</h3>
+          <p class="plain-explain">
+            <strong>Why a tiny laptop helper?</strong> Web browsers block websites from moving your mouse arrow for security. Run this one command on your laptop—it prints a QR code and address for your phone.
+          </p>
+
+          <div class="os-tabs">
+            <button type="button" class="tab-btn active" data-os="mac">macOS (Terminal)</button>
+            <button type="button" class="tab-btn" data-os="win">Windows (PowerShell)</button>
+          </div>
+
+          <div class="cmd-box">
+            <code id="installCmd">curl -fsSL https://raw.githubusercontent.com/Opbagya/mobimouse/main/install.sh | sh</code>
+            <button type="button" class="copy-btn" id="copyCmdBtn">Copy</button>
+          </div>
+
+          <p class="plain-explain" id="osNote" style="margin-bottom:0">
+            On Mac, grant <strong>Accessibility</strong> permission to Terminal in <em>System Settings → Privacy &amp; Security → Accessibility</em>.
           </p>
         </div>
-      </section>
 
-      <!-- Step 2: Phone App & Easy Connect -->
-      <section class="panel">
-        <h3>2. Connect &amp; Install on Phone (iOS &amp; Android)</h3>
-        <p class="plain-explain">
-          <strong>How to install as an app:</strong> Open <strong>mobimouse.pages.dev</strong> in <strong>Chrome</strong> (Android) or <strong>Safari</strong> (iPhone) — not inside another app's mini-browser. On Android, tap the <strong>⋮ menu → Add to Home screen / Install app</strong>. On iPhone, tap the <strong>Share icon (□↑) → Add to Home Screen</strong>. Once added, it opens fullscreen like a normal app.
-        </p>
-
-        <label class="plain-explain" for="hubHostInput" style="display:block;margin-bottom:6px;color:var(--text)">
-          Laptop Address (shown in your laptop terminal)
-        </label>
-        <div class="connect-row">
-          <input id="hubHostInput" class="text-input" type="text" placeholder="192.168.1.7 or mobimouse.local" />
-          <button type="button" class="btn btn-accent" id="hubConnectBtn">Connect</button>
+        <div class="panel">
+          <h3>2. Install on iPhone or Android</h3>
+          <p class="plain-explain">
+            <strong>How to install as an app:</strong> Open <strong>mobimouse.pages.dev</strong> in <strong>Safari</strong> (iPhone) or <strong>Chrome</strong> (Android)—not inside another app's mini-browser. On iPhone, tap <strong>Share (□↑) → Add to Home Screen</strong>. On Android, tap <strong>⋮ → Add to Home screen / Install app</strong>. It then opens fullscreen like a normal app.
+          </p>
+          <p class="plain-explain" style="margin-bottom:0">
+            Connect both devices to the same Wi-Fi or your phone's hotspot, type the IP shown in your laptop terminal, and start moving your cursor.
+          </p>
         </div>
-
-        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
-          <span class="plain-explain" style="margin:0">Customize buttons, palm rejection &amp; wallpaper</span>
-          <button type="button" class="btn" id="hubSettingsBtn">Settings</button>
-        </div>
-      </section>
-    </div>
+      </div>
+    </section>
   </div>
 
   <!-- 2. PHONE MOUSE SURFACE VIEW -->
@@ -168,12 +259,12 @@
     </section>
   </main>
 
-  <!-- 3. SHARED SETTINGS DRAWER (Wallpaper + Ergonomics + Sound + Protection) -->
+  <!-- 3. SHARED SETTINGS DRAWER -->
   <aside class="settings-sheet hidden" id="settingsSheet" aria-label="Settings">
     <div class="sheet-header">
       <h2>Settings</h2>
       <div style="display:flex;gap:8px;">
-        <button type="button" class="btn" id="switchViewBtn">Setup Hub</button>
+        <button type="button" class="btn" id="switchViewBtn">Setup Guide</button>
         <button type="button" class="btn btn-accent" id="closeSettingsBtn">Done</button>
       </div>
     </div>
@@ -296,7 +387,7 @@
           <div class="toggle-title">Hold-to-Open Corner Settings</div>
           <div class="toggle-sub">Prevents accidental corner taps</div>
         </div>
-        <input id="sHoldGuard" class="switch" type="checkbox" checked />
+        <input type="checkbox" id="sHoldGuard" class="switch" checked />
       </div>
 
       <div class="setting-group toggle-row">

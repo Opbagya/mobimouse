@@ -46,18 +46,10 @@ const hubView = document.getElementById('hubView');
 const mouseView = document.getElementById('mouseView');
 const settingsSheet = document.getElementById('settingsSheet');
 
-const hubDot = document.getElementById('hubDot');
-const hubReceiverText = document.getElementById('hubReceiverText');
 const installPwaBtn = document.getElementById('installPwaBtn');
-const openMouseModeBtn = document.getElementById('openMouseModeBtn');
 const installCmd = document.getElementById('installCmd');
 const copyCmdBtn = document.getElementById('copyCmdBtn');
 const osNote = document.getElementById('osNote');
-const localQrSection = document.getElementById('localQrSection');
-const localQrBox = document.getElementById('localQrBox');
-const localShareUrl = document.getElementById('localShareUrl');
-const hubHostInput = document.getElementById('hubHostInput');
-const hubConnectBtn = document.getElementById('hubConnectBtn');
 const hubSettingsBtn = document.getElementById('hubSettingsBtn');
 
 const statusDot = document.getElementById('statusDot');
@@ -127,7 +119,6 @@ if (params.get('mode') === 'mouse' || params.get('host') || isStandalone || isMo
   showHubView();
 }
 
-openMouseModeBtn.addEventListener('click', showMouseView);
 backToHubBtn.addEventListener('click', showHubView);
 hubSettingsBtn.addEventListener('click', () => settingsSheet.classList.remove('hidden'));
 switchViewBtn.addEventListener('click', () => {
@@ -172,31 +163,6 @@ copyCmdBtn.addEventListener('click', () => {
     setTimeout(() => (copyCmdBtn.textContent = 'Copy'), 1500);
   });
 });
-
-// ── Check Local Receiver on Desktop (only when user clicks, avoids immediate Chrome LNA prompt) ──
-async function checkLocalReceiver() {
-  hubReceiverText.textContent = 'Checking...';
-  try {
-    const res = await fetch('http://127.0.0.1:8787/api/info', { mode: 'cors' });
-    if (!res.ok) throw new Error();
-    const info = await res.json();
-    hubDot.className = 'dot connected';
-    hubReceiverText.textContent = `Receiver Active (${info.lan_ip})`;
-    if (!targetHost) targetHost = info.lan_ip;
-    hubHostInput.value = info.lan_ip;
-    phoneHostInput.value = info.lan_ip;
-
-    const shareUrl = `${location.origin}/?host=${encodeURIComponent(info.lan_ip)}&mode=mouse`;
-    localShareUrl.textContent = shareUrl;
-    localQrBox.innerHTML = `<img src="http://127.0.0.1:8787/api/qr.svg?mode=${location.protocol === 'https:' ? 'https' : 'http'}" width="160" height="160" alt="QR" />`;
-    localQrSection.classList.remove('hidden');
-  } catch {
-    hubDot.className = 'dot';
-    hubReceiverText.textContent = 'Not running yet — run command below';
-  }
-}
-
-document.getElementById('hubReceiverBadge').addEventListener('click', checkLocalReceiver);
 
 // ── Wallpaper Customization ──
 function applyWallpaper() {
@@ -307,7 +273,6 @@ function connectToHost(host) {
   }
   targetHost = host.replace(/^https?:\/\//, '').split(':')[0].split('/')[0].trim();
   localStorage.setItem('smartmouse_host', targetHost);
-  hubHostInput.value = targetHost;
   phoneHostInput.value = targetHost;
 
   if (ws) {
@@ -361,11 +326,6 @@ function connectToHost(host) {
 
   ws.onerror = () => ws.close();
 }
-
-hubConnectBtn.addEventListener('click', () => {
-  showMouseView();
-  connectToHost(hubHostInput.value);
-});
 
 phoneConnectBtn.addEventListener('click', () => connectToHost(phoneHostInput.value));
 
