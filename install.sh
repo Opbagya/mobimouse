@@ -58,6 +58,8 @@ EOF
   codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" 2>/dev/null || true
   touch "$APP_DIR"
+  mdimport "$APP_DIR" 2>/dev/null || true
+  killall Dock 2>/dev/null || true
 
   # Enable Auto-Start on Login via LaunchAgent
   mkdir -p "$HOME/Library/LaunchAgents"

@@ -86,6 +86,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/", get(serve_index))
+        .route("/connect", get(serve_connect))
         .route("/trust", get(serve_trust))
         .route("/styles.css", get(serve_css))
         .route("/app.js", get(serve_app_js))
@@ -159,7 +160,7 @@ async fn main() {
     });
 
     if !no_open {
-        let dash = format!("http://127.0.0.1:{HTTP_PORT}");
+        let dash = format!("http://127.0.0.1:{HTTP_PORT}/connect");
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(350));
             let _ = open::that(dash);
@@ -175,6 +176,47 @@ async fn main() {
 
 async fn serve_index() -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+async fn serve_connect() -> Html<&'static str> {
+    Html(r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MobiMouse — Connect Phone</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  body{margin:0;min-height:100vh;background:#111315;color:#F5F5F2;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;display:grid;place-items:center;padding:24px}
+  .card{width:100%;max-width:380px;background:#181B1F;border:1px solid #2A2F38;border-radius:20px;padding:24px;text-align:center}
+  .head{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:8px}
+  h1{margin:0;font-size:20px;font-weight:600}
+  p{margin:0 0 18px;font-size:13px;color:#939AA6}
+  .qr{background:#F5F5F2;border-radius:14px;padding:14px;display:inline-block;margin-bottom:14px}
+  .qr img{width:200px;height:200px;display:block}
+  .pill{display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:#111315;border:1px solid #2A2F38;font-size:12px;font-weight:500}
+  .dot{width:8px;height:8px;border-radius:50%;background:#F5A623}
+  .dot.live{background:#2FD07A}
+  .ip{margin-top:12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#939AA6}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="head"><img src="/icon.svg" width="28" height="28"><h1>MobiMouse Ready</h1></div>
+    <p>Open <strong>mobimouse.pages.dev</strong> on your phone and tap <strong>Scan</strong>, or scan this QR code.</p>
+    <div class="qr"><img src="/api/qr.svg" alt="QR Code"></div>
+    <div><span class="pill"><span class="dot" id="dot"></span><span id="status">Waiting for phone...</span></span></div>
+    <div class="ip" id="ip"></div>
+  </div>
+  <script>
+    fetch('/api/info').then(r=>r.json()).then(d=>{
+      document.getElementById('ip').textContent = 'Laptop IP: ' + d.lan_ip;
+      if(d.connected_phones>0){document.getElementById('dot').classList.add('live');document.getElementById('status').textContent=d.connected_phones+' Phone Connected';}
+    });
+    const ws=new WebSocket('ws://'+location.host+'/ws');
+    ws.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.connected_phones!==undefined){const d=document.getElementById('dot'),s=document.getElementById('status');if(m.connected_phones>0){d.classList.add('live');s.textContent=m.connected_phones+' Phone Connected';}else{d.classList.remove('live');s.textContent='Waiting for phone...';}}}catch{}};
+  </script>
+</body>
+</html>"#)
 }
 
 async fn serve_trust() -> Html<&'static str> {
@@ -230,16 +272,12 @@ async fn api_info(State(state): State<AppState>) -> Json<ServerInfo> {
     })
 }
 
-async fn api_qr(State(state): State<AppState>, Query(q): Query<QrQuery>) -> Response {
+async fn api_qr(State(state): State<AppState>, Query(_q): Query<QrQuery>) -> Response {
     let ip_str = state
         .lan_ip
         .map(|ip| ip.to_string())
         .unwrap_or_else(|| "127.0.0.1".to_string());
-    let url = if q.mode.as_deref() == Some("https") {
-        format!("https://{ip_str}:{HTTPS_PORT}")
-    } else {
-        format!("http://{ip_str}:{HTTP_PORT}")
-    };
+    let url = format!("https://mobimouse.pages.dev/?host={ip_str}&mode=mouse");
 
     let code = QrCode::new(url.as_bytes()).unwrap();
     let svg_str = code
