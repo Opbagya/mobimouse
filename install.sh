@@ -55,6 +55,7 @@ if [ "$OS" = "Darwin" ]; then
 </dict>
 </plist>
 EOF
+  codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
   touch "$APP_DIR"
 
   # Enable Auto-Start on Login via LaunchAgent
