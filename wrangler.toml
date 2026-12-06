@@ -1,0 +1,7 @@
+name = "mobimouse"
+compatibility_date = "2026-10-19"
+pages_build_output_dir = "pages"
+
+[[kv_namespaces]]
+binding = "MOBIMOUSE_DISCOVERY"
+id = "6e02cec5b737439ca18ced350687c8f7"

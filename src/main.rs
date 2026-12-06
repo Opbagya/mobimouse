@@ -120,6 +120,27 @@ async fn main() {
     }
     println!();
 
+    // Start LocalSend-style discovery beacon (same-Wi-Fi public IP match on mobimouse.pages.dev)
+    if let Some(ip) = lan_ip {
+        let host_label = hostname::get()
+            .ok()
+            .and_then(|s| s.into_string().ok())
+            .unwrap_or_else(|| "Laptop".to_string())
+            .replace(".local", "");
+        let ip_beacon = ip.to_string();
+        std::thread::spawn(move || loop {
+            let _ = ureq::post("https://mobimouse.pages.dev/api/discover")
+                .timeout(std::time::Duration::from_secs(4))
+                .send_json(serde_json::json!({
+                    "name": host_label,
+                    "ip": ip_beacon,
+                    "port": HTTPS_PORT,
+                    "os": std::env::consts::OS,
+                }));
+            std::thread::sleep(std::time::Duration::from_secs(15));
+        });
+    }
+
     // Start HTTPS server for iOS/Android DeviceMotionEvent + Cloudflare Pages WSS
     let app_https = app.clone();
     tokio::spawn(async move {

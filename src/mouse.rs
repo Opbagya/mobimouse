@@ -29,30 +29,81 @@ impl MouseBtn {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn prompt_macos_accessibility() {
+    use std::ffi::c_void;
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFBooleanTrue: *const c_void;
+        fn CFDictionaryCreate(
+            allocator: *const c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            num_values: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *const c_void;
+        fn CFRelease(cf: *const c_void);
+        fn CFStringCreateWithCString(
+            alloc: *const c_void,
+            c_str: *const i8,
+            encoding: u32,
+        ) -> *const c_void;
+    }
+    unsafe {
+        let key = CFStringCreateWithCString(
+            std::ptr::null(),
+            b"AXTrustedCheckOptionPrompt\0".as_ptr() as *const i8,
+            0x08000100, // kCFStringEncodingUTF8
+        );
+        let keys = [key];
+        let values = [kCFBooleanTrue];
+        let dict = CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            std::ptr::null(),
+            std::ptr::null(),
+        );
+        let trusted = AXIsProcessTrustedWithOptions(dict);
+        if !trusted {
+            eprintln!("[mouse] Waiting for macOS Accessibility permission in System Settings...");
+        }
+        CFRelease(dict);
+        CFRelease(key);
+    }
+}
+
 pub fn spawn_mouse_thread() -> Sender<MouseCommand> {
     let (tx, rx) = mpsc::channel::<MouseCommand>();
 
     thread::spawn(move || {
-        let mut enigo = match Enigo::new(&Settings::default()) {
-            Ok(e) => e,
-            Err(err) => {
-                eprintln!("[mouse] Failed to initialize Enigo OS input: {err}");
-                eprintln!("[mouse] On macOS, grant Accessibility permission to your Terminal in System Settings -> Privacy & Security -> Accessibility.");
-                return;
-            }
-        };
+        #[cfg(target_os = "macos")]
+        prompt_macos_accessibility();
 
+        let mut enigo_opt = Enigo::new(&Settings::default()).ok();
         let mut rem_x: f64 = 0.0;
         let mut rem_y: f64 = 0.0;
         let mut rem_scroll: f64 = 0.0;
 
         while let Ok(cmd) = rx.recv() {
+            if enigo_opt.is_none() {
+                enigo_opt = Enigo::new(&Settings::default()).ok();
+            }
+            let Some(enigo) = enigo_opt.as_mut() else {
+                continue;
+            };
+
             match cmd {
                 MouseCommand::MoveRel(dx, dy) => {
                     rem_x += dx as f64;
                     rem_y += dy as f64;
 
-                    // Coalesce any queued MoveRel commands for ultra-low latency
                     while let Ok(next) = rx.try_recv() {
                         match next {
                             MouseCommand::MoveRel(nx, ny) => {
@@ -60,16 +111,16 @@ pub fn spawn_mouse_thread() -> Sender<MouseCommand> {
                                 rem_y += ny as f64;
                             }
                             other => {
-                                flush_move(&mut enigo, &mut rem_x, &mut rem_y);
-                                handle_non_move(&mut enigo, &mut rem_scroll, other);
+                                flush_move(enigo, &mut rem_x, &mut rem_y);
+                                handle_non_move(enigo, &mut rem_scroll, other);
                                 break;
                             }
                         }
                     }
 
-                    flush_move(&mut enigo, &mut rem_x, &mut rem_y);
+                    flush_move(enigo, &mut rem_x, &mut rem_y);
                 }
-                other => handle_non_move(&mut enigo, &mut rem_scroll, other),
+                other => handle_non_move(enigo, &mut rem_scroll, other),
             }
         }
     });

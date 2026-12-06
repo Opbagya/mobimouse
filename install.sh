@@ -37,7 +37,7 @@ if [ "$OS" = "Darwin" ]; then
   cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/mobimouse"
   chmod +x "$APP_DIR/Contents/MacOS/mobimouse"
 
-  curl -fsSL "https://raw.githubusercontent.com/Opbagya/mobimouse/main/pages/icon.svg" -o "$APP_DIR/Contents/Resources/icon.svg" 2>/dev/null || true
+  curl -fsSL "https://raw.githubusercontent.com/Opbagya/mobimouse/main/assets/icon.icns" -o "$APP_DIR/Contents/Resources/icon.icns" 2>/dev/null || true
 
   cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -49,11 +49,13 @@ if [ "$OS" = "Darwin" ]; then
   <key>CFBundleIdentifier</key><string>com.mobimouse.receiver</string>
   <key>CFBundleVersion</key><string>0.1.0</string>
   <key>CFBundleExecutable</key><string>mobimouse</string>
+  <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSUIElement</key><false/>
 </dict>
 </plist>
 EOF
+  touch "$APP_DIR"
 
   # Enable Auto-Start on Login via LaunchAgent
   mkdir -p "$HOME/Library/LaunchAgents"

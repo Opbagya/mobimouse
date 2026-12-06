@@ -63,10 +63,12 @@ const phoneConnectBtn = document.getElementById('phoneConnectBtn');
 const scanWrap = document.getElementById('scanWrap');
 const scanBtn = document.getElementById('scanBtn');
 const scanBtnLabel = document.getElementById('scanBtnLabel');
+const qrScanBtn = document.getElementById('qrScanBtn');
+const qrCamWrap = document.getElementById('qrCamWrap');
+const qrVideo = document.getElementById('qrVideo');
+const qrCloseBtn = document.getElementById('qrCloseBtn');
 const scanHint = document.getElementById('scanHint');
-const foundDeviceBox = document.getElementById('foundDeviceBox');
-const foundDeviceName = document.getElementById('foundDeviceName');
-const foundConnectBtn = document.getElementById('foundConnectBtn');
+const foundDeviceList = document.getElementById('foundDeviceList');
 const trustWrap = document.getElementById('trustWrap');
 const trustCertLink = document.getElementById('trustCertLink');
 const backToHubBtn = document.getElementById('backToHubBtn');
@@ -387,60 +389,115 @@ phoneConnectBtn.addEventListener('click', () => {
   connectToHost(phoneHostInput.value);
 });
 
-// ── LocalSend-style Scan for Laptop on Same Network ──
-let discoveredHost = '';
+// ── LocalSend-style Auto-Discovery + In-App QR Scanner ──
+let waitingForTrust = false;
 
-function probeHost(host, timeoutMs = 1800) {
-  return new Promise((resolve) => {
-    const useSecure = location.protocol === 'https:';
-    const port = useSecure ? 8788 : 8787;
-    const proto = useSecure ? 'wss:' : 'ws:';
-    let done = false;
-    const timer = setTimeout(() => {
-      if (!done) { done = true; try { testWs.close(); } catch {} resolve(false); }
-    }, timeoutMs);
-    const testWs = new WebSocket(`${proto}//${host}:${port}/ws`);
-    testWs.onopen = () => {
-      if (!done) { done = true; clearTimeout(timer); testWs.close(); resolve(true); }
-    };
-    testWs.onerror = () => {
-      if (!done) { done = true; clearTimeout(timer); resolve(false); }
-    };
-  });
-}
-
-scanBtn.addEventListener('click', async () => {
-  scanWrap.classList.add('scanning');
-  scanBtnLabel.textContent = 'Scanning...';
-  scanHint.classList.add('hidden');
-  foundDeviceBox.classList.add('hidden');
-  trustWrap.classList.add('hidden');
-
-  const candidates = [];
-  if (targetHost) candidates.push(targetHost);
-  if (!candidates.includes('mobimouse.local')) candidates.push('mobimouse.local');
-
-  let found = '';
-  for (const h of candidates) {
-    if (await probeHost(h)) {
-      found = h;
-      break;
-    }
+async function scanNetwork(silent = false) {
+  if (!silent) {
+    scanWrap.classList.add('scanning');
+    scanBtnLabel.textContent = 'Scanning...';
   }
+  scanHint.classList.add('hidden');
+
+  let devices = [];
+  try {
+    const res = await fetch('/api/discover');
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.devices)) devices = data.devices;
+    }
+  } catch {}
 
   scanWrap.classList.remove('scanning');
   scanBtnLabel.textContent = 'Scan';
-  if (found) {
-    discoveredHost = found;
-    foundDeviceName.textContent = found;
-    foundDeviceBox.classList.remove('hidden');
-  } else {
+  foundDeviceList.innerHTML = '';
+
+  if (devices.length > 0) {
+    devices.forEach((dev) => {
+      const row = document.createElement('div');
+      row.className = 'found-device';
+      row.innerHTML = `
+        <div>
+          <div style="font-size:13px;font-weight:600;">${dev.name.replace(/[<>&]/g, '')}</div>
+          <div style="font-size:11px;color:var(--text-muted);">${dev.ip} · Ready on your Wi-Fi</div>
+        </div>
+        <button type="button" class="btn btn-accent" style="padding:7px 14px;">Connect</button>
+      `;
+      row.querySelector('button').addEventListener('click', () => {
+        waitingForTrust = true;
+        connectToHost(dev.ip);
+      });
+      foundDeviceList.appendChild(row);
+    });
+  } else if (!silent) {
     scanHint.classList.remove('hidden');
+  }
+}
+
+scanBtn.addEventListener('click', () => scanNetwork(false));
+
+// Auto-scan when phone opens the app without a connected host
+if (!targetHost) {
+  scanNetwork(true);
+}
+
+// Auto-retry connection when returning from the 1-time Approve Laptop tab
+window.addEventListener('focus', () => {
+  if (waitingForTrust && targetHost && (!ws || ws.readyState !== WebSocket.OPEN)) {
+    connectToHost(targetHost);
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && waitingForTrust && targetHost && (!ws || ws.readyState !== WebSocket.OPEN)) {
+    connectToHost(targetHost);
   }
 });
 
-foundConnectBtn.addEventListener('click', () => {
-  if (discoveredHost) connectToHost(discoveredHost);
+// In-App QR Scanner (keeps user inside installed PWA)
+let qrStream = null;
+let qrTimer = null;
+
+if ('BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia) {
+  qrScanBtn.classList.remove('hidden');
+}
+
+function stopQrCam() {
+  clearInterval(qrTimer);
+  qrTimer = null;
+  if (qrStream) {
+    qrStream.getTracks().forEach((t) => t.stop());
+    qrStream = null;
+  }
+  qrCamWrap.classList.add('hidden');
+}
+
+qrCloseBtn.addEventListener('click', stopQrCam);
+
+qrScanBtn.addEventListener('click', async () => {
+  try {
+    qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    qrVideo.srcObject = qrStream;
+    await qrVideo.play();
+    qrCamWrap.classList.remove('hidden');
+
+    const detector = new BarcodeDetector({ formats: ['qr_code'] });
+    qrTimer = setInterval(async () => {
+      try {
+        const codes = await detector.detect(qrVideo);
+        if (codes.length > 0 && codes[0].rawValue) {
+          const url = new URL(codes[0].rawValue);
+          const h = url.searchParams.get('host') || url.hostname;
+          if (h) {
+            stopQrCam();
+            waitingForTrust = true;
+            connectToHost(h);
+          }
+        }
+      } catch {}
+    }, 350);
+  } catch {
+    scanHint.classList.remove('hidden');
+  }
 });
 
 if (targetHost) {
