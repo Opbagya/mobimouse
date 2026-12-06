@@ -1,0 +1,20 @@
+{
+  "name": "MobiMouse",
+  "short_name": "MobiMouse",
+  "description": "Turn your phone into a smooth wireless mouse",
+  "start_url": "/?mode=mouse",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "portrait",
+  "background_color": "#111315",
+  "theme_color": "#111315",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

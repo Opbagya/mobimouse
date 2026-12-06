@@ -1,0 +1,757 @@
+import { MouseSound } from '/sound.js';
+import { DeskSensorFusion } from '/desk-fusion.js';
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+
+const sound = new MouseSound();
+const fusion = new DeskSensorFusion();
+
+const params = new URLSearchParams(location.search);
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches || window.navigator.standalone === true;
+const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.matchMedia('(pointer: coarse)').matches;
+
+let targetHost = params.get('host') || localStorage.getItem('smartmouse_host') || '';
+if (!targetHost && location.port === '8787') targetHost = location.hostname;
+if (!targetHost && location.port === '8788') targetHost = location.hostname;
+
+let settings = {
+  tracking_mode: 'trackpad',
+  sensitivity: 1.4,
+  scroll_speed: 1.0,
+  natural_scroll: false,
+  button_height_pct: 42,
+  button_offset_px: 20,
+  scroll_width_pct: 18,
+  palm_rejection_px: 40,
+  sound_enabled: true,
+  sound_volume: 0.7,
+  settings_hold_guard: true,
+  haptics_enabled: true,
+  desk_sensitivity: 15000,
+  desk_threshold_acc: 0.22,
+  desk_threshold_rot: 0.08,
+};
+
+try {
+  const saved = localStorage.getItem('smartmouse_settings');
+  if (saved) settings = { ...settings, ...JSON.parse(saved) };
+} catch {}
+
+// ── DOM ──
+const wallpaperLayer = document.getElementById('wallpaperLayer');
+const wallpaperDim = document.getElementById('wallpaperDim');
+const hubView = document.getElementById('hubView');
+const mouseView = document.getElementById('mouseView');
+const settingsSheet = document.getElementById('settingsSheet');
+
+const hubDot = document.getElementById('hubDot');
+const hubReceiverText = document.getElementById('hubReceiverText');
+const installPwaBtn = document.getElementById('installPwaBtn');
+const openMouseModeBtn = document.getElementById('openMouseModeBtn');
+const installCmd = document.getElementById('installCmd');
+const copyCmdBtn = document.getElementById('copyCmdBtn');
+const osNote = document.getElementById('osNote');
+const localQrSection = document.getElementById('localQrSection');
+const localQrBox = document.getElementById('localQrBox');
+const localShareUrl = document.getElementById('localShareUrl');
+const hubHostInput = document.getElementById('hubHostInput');
+const hubConnectBtn = document.getElementById('hubConnectBtn');
+const hubSettingsBtn = document.getElementById('hubSettingsBtn');
+
+const statusDot = document.getElementById('statusDot');
+const statusText = document.getElementById('statusText');
+const latencyText = document.getElementById('latencyText');
+const modeBadge = document.getElementById('modeBadge');
+const phoneConnectCard = document.getElementById('phoneConnectCard');
+const phoneHostInput = document.getElementById('phoneHostInput');
+const phoneConnectBtn = document.getElementById('phoneConnectBtn');
+const trustCertLink = document.getElementById('trustCertLink');
+const backToHubBtn = document.getElementById('backToHubBtn');
+const deskActions = document.getElementById('deskActions');
+const calibrateBtn = document.getElementById('calibrateBtn');
+
+const leftBtn = document.getElementById('leftBtn');
+const rightBtn = document.getElementById('rightBtn');
+const scrollWheel = document.getElementById('scrollWheel');
+const wheelTrack = document.getElementById('wheelTrack');
+const gameModeBtn = document.getElementById('gameModeBtn');
+const gameModeLabel = document.getElementById('gameModeLabel');
+const settingsTrigger = document.getElementById('settingsTrigger');
+const holdRing = document.getElementById('holdRing');
+const closeSettingsBtn = document.getElementById('closeSettingsBtn');
+const switchViewBtn = document.getElementById('switchViewBtn');
+
+// Settings inputs
+const wpUpload = document.getElementById('wpUpload');
+const wpClearBtn = document.getElementById('wpClearBtn');
+const sWpDim = document.getElementById('sWpDim');
+const vWpDim = document.getElementById('vWpDim');
+const modeButtons = document.querySelectorAll('#modeSegmented .seg-btn');
+const sSensitivity = document.getElementById('sSensitivity');
+const vSensitivity = document.getElementById('vSensitivity');
+const sScrollSpeed = document.getElementById('sScrollSpeed');
+const vScrollSpeed = document.getElementById('vScrollSpeed');
+const sNaturalScroll = document.getElementById('sNaturalScroll');
+const sBtnHeight = document.getElementById('sBtnHeight');
+const vBtnHeight = document.getElementById('vBtnHeight');
+const sBtnOffset = document.getElementById('sBtnOffset');
+const vBtnOffset = document.getElementById('vBtnOffset');
+const sScrollWidth = document.getElementById('sScrollWidth');
+const vScrollWidth = document.getElementById('vScrollWidth');
+const sPalm = document.getElementById('sPalm');
+const vPalm = document.getElementById('vPalm');
+const sSoundEnabled = document.getElementById('sSoundEnabled');
+const sSoundVol = document.getElementById('sSoundVol');
+const vSoundVol = document.getElementById('vSoundVol');
+const sHoldGuard = document.getElementById('sHoldGuard');
+const sHaptics = document.getElementById('sHaptics');
+
+// ── View Switching ──
+function showMouseView() {
+  hubView.classList.add('hidden');
+  mouseView.classList.remove('hidden');
+  switchViewBtn.textContent = 'Setup Hub';
+}
+
+function showHubView() {
+  mouseView.classList.add('hidden');
+  hubView.classList.remove('hidden');
+  switchViewBtn.textContent = 'Mouse Mode';
+}
+
+if (params.get('mode') === 'mouse' || params.get('host') || isStandalone || isMobile) {
+  showMouseView();
+} else {
+  showHubView();
+}
+
+openMouseModeBtn.addEventListener('click', showMouseView);
+backToHubBtn.addEventListener('click', showHubView);
+hubSettingsBtn.addEventListener('click', () => settingsSheet.classList.remove('hidden'));
+switchViewBtn.addEventListener('click', () => {
+  settingsSheet.classList.add('hidden');
+  if (mouseView.classList.contains('hidden')) showMouseView();
+  else showHubView();
+});
+
+// ── PWA Install Prompt (Android/Chrome) ──
+let deferredPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  installPwaBtn.classList.remove('hidden');
+});
+
+installPwaBtn.addEventListener('click', async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null;
+  installPwaBtn.classList.add('hidden');
+});
+
+// ── OS Install Tabs on Hub ──
+document.querySelectorAll('[data-os]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-os]').forEach((b) => b.classList.toggle('active', b === btn));
+    if (btn.dataset.os === 'win') {
+      installCmd.textContent = 'irm https://raw.githubusercontent.com/Opbagya/mobimouse/main/install.ps1 | iex';
+      osNote.innerHTML = 'On Windows PowerShell: paste and press Enter. Click <strong>Allow access</strong> if Firewall asks.';
+    } else {
+      installCmd.textContent = 'curl -fsSL https://raw.githubusercontent.com/Opbagya/mobimouse/main/install.sh | sh';
+      osNote.innerHTML = 'On Mac Terminal: paste and press Enter. Grant <strong>Accessibility</strong> permission in System Settings.';
+    }
+  });
+});
+
+copyCmdBtn.addEventListener('click', () => {
+  navigator.clipboard.writeText(installCmd.textContent).then(() => {
+    copyCmdBtn.textContent = 'Copied';
+    setTimeout(() => (copyCmdBtn.textContent = 'Copy'), 1500);
+  });
+});
+
+// ── Check Local Receiver on Desktop ──
+async function checkLocalReceiver() {
+  try {
+    const res = await fetch('http://127.0.0.1:8787/api/info', { mode: 'cors' });
+    if (!res.ok) throw new Error();
+    const info = await res.json();
+    hubDot.className = 'dot connected';
+    hubReceiverText.textContent = `Receiver Active (${info.lan_ip})`;
+    if (!targetHost) targetHost = info.lan_ip;
+    hubHostInput.value = info.lan_ip;
+    phoneHostInput.value = info.lan_ip;
+
+    const shareUrl = `${location.origin}/?host=${encodeURIComponent(info.lan_ip)}&mode=mouse`;
+    localShareUrl.textContent = shareUrl;
+    localQrBox.innerHTML = `<img src="http://127.0.0.1:8787/api/qr.svg?mode=${location.protocol === 'https:' ? 'https' : 'http'}" width="160" height="160" alt="QR" />`;
+    localQrSection.classList.remove('hidden');
+  } catch {
+    hubDot.className = 'dot';
+    hubReceiverText.textContent = 'Laptop receiver not detected yet';
+  }
+}
+checkLocalReceiver();
+
+// ── Wallpaper Customization ──
+function applyWallpaper() {
+  const wp = localStorage.getItem('smartmouse_wallpaper') || 'solid:#111315';
+  const dim = localStorage.getItem('smartmouse_wp_dim') ?? '0.45';
+  wallpaperDim.style.setProperty('--wp-dim', dim);
+  sWpDim.value = dim;
+  vWpDim.textContent = `${Math.round(parseFloat(dim) * 100)}%`;
+
+  document.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('active', s.dataset.wp === wp));
+
+  if (wp.startsWith('solid:')) {
+    wallpaperLayer.style.backgroundImage = 'none';
+    wallpaperLayer.style.backgroundColor = wp.slice(6);
+    wpClearBtn.classList.add('hidden');
+  } else if (wp.startsWith('data:image/')) {
+    wallpaperLayer.style.backgroundImage = `url("${wp}")`;
+    wpClearBtn.classList.remove('hidden');
+  }
+}
+
+document.querySelectorAll('.swatch').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    localStorage.setItem('smartmouse_wallpaper', btn.dataset.wp);
+    applyWallpaper();
+  });
+});
+
+sWpDim.addEventListener('input', () => {
+  localStorage.setItem('smartmouse_wp_dim', sWpDim.value);
+  applyWallpaper();
+});
+
+wpClearBtn.addEventListener('click', () => {
+  localStorage.setItem('smartmouse_wallpaper', 'solid:#111315');
+  applyWallpaper();
+});
+
+wpUpload.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1280;
+      let w = img.width;
+      let h = img.height;
+      if (w > maxDim || h > maxDim) {
+        const scale = maxDim / Math.max(w, h);
+        w = Math.round(w * scale);
+        h = Math.round(h * scale);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      localStorage.setItem('smartmouse_wallpaper', dataUrl);
+      applyWallpaper();
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+applyWallpaper();
+
+// ── Binary WebSocket Connection ──
+let ws = null;
+let reconnectTimer = null;
+const moveBuf = new ArrayBuffer(9);
+const moveView = new DataView(moveBuf);
+const btnBuf = new ArrayBuffer(3);
+const btnView = new DataView(btnBuf);
+const scrollBuf = new ArrayBuffer(5);
+const scrollView = new DataView(scrollBuf);
+
+function sendMove(dx, dy) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
+  moveView.setUint8(0, 0x01);
+  moveView.setFloat32(1, dx, true);
+  moveView.setFloat32(5, dy, true);
+  ws.send(moveBuf);
+}
+
+function sendButton(btnIndex, action) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  btnView.setUint8(0, 0x02);
+  btnView.setUint8(1, btnIndex);
+  btnView.setUint8(2, action);
+  ws.send(btnBuf);
+}
+
+function sendScroll(delta) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (Math.abs(delta) < 0.005) return;
+  scrollView.setUint8(0, 0x03);
+  scrollView.setFloat32(1, delta, true);
+  ws.send(scrollBuf);
+}
+
+function connectToHost(host) {
+  if (!host) {
+    phoneConnectCard.classList.remove('hidden');
+    return;
+  }
+  targetHost = host.replace(/^https?:\/\//, '').split(':')[0].split('/')[0].trim();
+  localStorage.setItem('smartmouse_host', targetHost);
+  hubHostInput.value = targetHost;
+  phoneHostInput.value = targetHost;
+
+  if (ws) {
+    ws.onclose = null;
+    ws.close();
+  }
+  clearTimeout(reconnectTimer);
+
+  const useSecure = location.protocol === 'https:';
+  const port = useSecure ? 8788 : 8787;
+  const proto = useSecure ? 'wss:' : 'ws:';
+
+  statusDot.className = 'dot';
+  statusText.textContent = 'Connecting...';
+  if (useSecure) {
+    trustCertLink.href = `https://${targetHost}:8788/trust`;
+    trustCertLink.classList.remove('hidden');
+  }
+
+  ws = new WebSocket(`${proto}//${targetHost}:${port}/ws`);
+  ws.binaryType = 'arraybuffer';
+
+  ws.onopen = () => {
+    statusDot.className = 'dot connected';
+    statusText.textContent = 'Connected';
+    phoneConnectCard.classList.add('hidden');
+    ws.send(JSON.stringify({ type: 'hello', role: 'phone' }));
+  };
+
+  ws.onmessage = (ev) => {
+    if (typeof ev.data !== 'string') return;
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'settings' && msg.settings) {
+        settings = { ...settings, ...msg.settings };
+        applySettingsToUI();
+      } else if (msg.type === 'pong') {
+        const rtt = Math.max(1, Math.round(performance.now() - msg.t));
+        latencyText.textContent = `${rtt}ms`;
+      }
+    } catch {}
+  };
+
+  ws.onclose = () => {
+    statusDot.className = 'dot error';
+    statusText.textContent = 'Disconnected';
+    latencyText.textContent = '--ms';
+    phoneConnectCard.classList.remove('hidden');
+    reconnectTimer = setTimeout(() => connectToHost(targetHost), 2000);
+  };
+
+  ws.onerror = () => ws.close();
+}
+
+hubConnectBtn.addEventListener('click', () => {
+  showMouseView();
+  connectToHost(hubHostInput.value);
+});
+
+phoneConnectBtn.addEventListener('click', () => connectToHost(phoneHostInput.value));
+
+if (targetHost) {
+  connectToHost(targetHost);
+} else {
+  phoneConnectCard.classList.remove('hidden');
+}
+
+setInterval(() => {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'ping', t: performance.now() }));
+  }
+}, 2000);
+
+// ── Palm Rejection & Haptics ──
+function isPalm(e) {
+  const thresh = settings.palm_rejection_px;
+  if (!thresh || thresh <= 0) return false;
+  if (e.pointerType === 'touch') {
+    if ((e.width || 0) > thresh || (e.height || 0) > thresh) return true;
+  }
+  return false;
+}
+
+function haptic(ms = 12) {
+  if (settings.haptics_enabled && navigator.vibrate) navigator.vibrate(ms);
+}
+
+// ── Trackpad Surface ──
+const activePointers = new Map();
+let tapStartTime = 0;
+let tapMoved = false;
+let maxPointersInGesture = 0;
+
+mouseView.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.button-cluster, .top-bar, .corner-settings-btn, .desk-actions, .connect-card, .settings-sheet')) {
+    return;
+  }
+  if (isPalm(e)) return;
+  sound.unlock();
+  mouseView.setPointerCapture(e.pointerId);
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (activePointers.size === 1) {
+    tapStartTime = performance.now();
+    tapMoved = false;
+    maxPointersInGesture = 1;
+  } else {
+    maxPointersInGesture = Math.max(maxPointersInGesture, activePointers.size);
+  }
+});
+
+mouseView.addEventListener('pointermove', (e) => {
+  const prev = activePointers.get(e.pointerId);
+  if (!prev || isPalm(e)) return;
+
+  const dx = e.clientX - prev.x;
+  const dy = e.clientY - prev.y;
+  prev.x = e.clientX;
+  prev.y = e.clientY;
+  if (Math.hypot(dx, dy) > 2.5) tapMoved = true;
+
+  if (activePointers.size === 2) {
+    const dir = settings.natural_scroll ? -1 : 1;
+    sendScroll((dy / 18) * settings.scroll_speed * dir);
+    return;
+  }
+
+  if (settings.tracking_mode === 'trackpad' && activePointers.size === 1) {
+    const speed = Math.hypot(dx, dy);
+    const accel = 1 + 0.07 * Math.min(speed, 14);
+    sendMove(dx * settings.sensitivity * accel, dy * settings.sensitivity * accel);
+  }
+});
+
+function handleSurfaceEnd(e) {
+  if (!activePointers.has(e.pointerId)) return;
+  activePointers.delete(e.pointerId);
+  if (activePointers.size === 0 && !tapMoved && performance.now() - tapStartTime < 220) {
+    if (maxPointersInGesture === 1) {
+      sendButton(0, 2);
+      sound.playClick(true);
+      haptic(10);
+    } else if (maxPointersInGesture === 2) {
+      sendButton(1, 2);
+      sound.playClick(true);
+      haptic(14);
+    }
+  }
+}
+
+mouseView.addEventListener('pointerup', handleSurfaceEnd);
+mouseView.addEventListener('pointercancel', handleSurfaceEnd);
+
+// ── Left & Right Buttons ──
+function bindMouseButton(el, btnIndex) {
+  let activeId = null;
+  el.addEventListener('pointerdown', (e) => {
+    if (isPalm(e)) return;
+    e.stopPropagation();
+    sound.unlock();
+    activeId = e.pointerId;
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('pressed');
+    sendButton(btnIndex, 1);
+    sound.playClick(true);
+    haptic(14);
+  });
+  const release = (e) => {
+    if (activeId !== e.pointerId) return;
+    activeId = null;
+    el.classList.remove('pressed');
+    sendButton(btnIndex, 0);
+    sound.playClick(false);
+  };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+}
+
+bindMouseButton(leftBtn, 0);
+bindMouseButton(rightBtn, 1);
+
+// ── Smooth Inertial Scroll Wheel ──
+let wheelPointerId = null;
+let wheelLastY = 0;
+let wheelLastTime = 0;
+let wheelVelocity = 0;
+let wheelVisualOffset = 0;
+let wheelSoundAccum = 0;
+let wheelRaf = null;
+
+function stepWheelInertia() {
+  if (Math.abs(wheelVelocity) < 0.02) {
+    wheelVelocity = 0;
+    wheelRaf = null;
+    return;
+  }
+  const dir = settings.natural_scroll ? -1 : 1;
+  sendScroll((wheelVelocity * 0.08) * settings.scroll_speed * dir);
+  wheelVisualOffset = (wheelVisualOffset + wheelVelocity * 0.9) % 24;
+  wheelTrack.style.setProperty('--wheel-offset', `${wheelVisualOffset}px`);
+
+  wheelSoundAccum += Math.abs(wheelVelocity);
+  if (wheelSoundAccum >= 14) {
+    wheelSoundAccum = 0;
+    sound.playScrollTick();
+  }
+  wheelVelocity *= 0.91;
+  wheelRaf = requestAnimationFrame(stepWheelInertia);
+}
+
+scrollWheel.addEventListener('pointerdown', (e) => {
+  if (isPalm(e)) return;
+  e.stopPropagation();
+  sound.unlock();
+  wheelPointerId = e.pointerId;
+  scrollWheel.setPointerCapture(e.pointerId);
+  wheelLastY = e.clientY;
+  wheelLastTime = performance.now();
+  wheelVelocity = 0;
+  if (wheelRaf) {
+    cancelAnimationFrame(wheelRaf);
+    wheelRaf = null;
+  }
+});
+
+scrollWheel.addEventListener('pointermove', (e) => {
+  if (wheelPointerId !== e.pointerId || isPalm(e)) return;
+  const now = performance.now();
+  const dy = e.clientY - wheelLastY;
+  const dt = Math.max(4, now - wheelLastTime);
+  wheelLastY = e.clientY;
+  wheelLastTime = now;
+
+  const dir = settings.natural_scroll ? -1 : 1;
+  sendScroll((dy / 14) * settings.scroll_speed * dir);
+  wheelVelocity = (dy / dt) * 16;
+  wheelVisualOffset = (wheelVisualOffset + dy) % 24;
+  wheelTrack.style.setProperty('--wheel-offset', `${wheelVisualOffset}px`);
+
+  wheelSoundAccum += Math.abs(dy);
+  if (wheelSoundAccum >= 18) {
+    wheelSoundAccum = 0;
+    sound.playScrollTick();
+    haptic(6);
+  }
+});
+
+const releaseWheel = (e) => {
+  if (wheelPointerId !== e.pointerId) return;
+  wheelPointerId = null;
+  if (Math.abs(wheelVelocity) > 0.6 && !wheelRaf) {
+    wheelRaf = requestAnimationFrame(stepWheelInertia);
+  }
+};
+scrollWheel.addEventListener('pointerup', releaseWheel);
+scrollWheel.addEventListener('pointercancel', releaseWheel);
+
+// ── Desk IMU Mode ──
+let motionListenerActive = false;
+let lastMotionTs = 0;
+
+function onDeviceMotion(e) {
+  if (settings.tracking_mode !== 'desk') return;
+  const acc = e.accelerationIncludingGravity;
+  const rot = e.rotationRate;
+  if (!acc || acc.x == null) return;
+  const now = performance.now();
+  const dt = lastMotionTs ? (now - lastMotionTs) / 1000 : 0.016;
+  lastMotionTs = now;
+  const rotZ = rot && rot.alpha != null ? (rot.alpha * Math.PI) / 180 : 0;
+  const res = fusion.process(dt, { x: acc.x, y: acc.y, z: acc.z || 9.81 }, rotZ);
+  if (res.active && (Math.abs(res.dx) > 0.02 || Math.abs(res.dy) > 0.02)) {
+    const scale = settings.sensitivity / 1.4;
+    sendMove(res.dx * scale, res.dy * scale);
+  }
+}
+
+async function enableDeskSensors() {
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+    try {
+      const perm = await DeviceMotionEvent.requestPermission();
+      if (perm !== 'granted') return;
+    } catch { return; }
+  }
+  if (!motionListenerActive) {
+    window.addEventListener('devicemotion', onDeviceMotion);
+    motionListenerActive = true;
+  }
+}
+
+calibrateBtn.addEventListener('click', async () => {
+  await enableDeskSensors();
+  calibrateBtn.textContent = 'Hold Still (1.8s)...';
+  calibrateBtn.classList.add('calibrating');
+  await fusion.startCalibration(1800);
+  calibrateBtn.textContent = 'Calibrated! Tap to Re-Calibrate';
+  calibrateBtn.classList.remove('calibrating');
+  haptic(20);
+});
+
+// ── Game Mode (Hide On-Screen Nav Bar + Wake Lock + Back Trap) ──
+let wakeLock = null;
+let gameModeActive = false;
+
+async function toggleGameMode() {
+  sound.unlock();
+  if (!gameModeActive) {
+    try {
+      if (document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      }
+    } catch {}
+    try {
+      if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+    } catch {}
+    try { history.pushState({ smartmouseLock: true }, ''); } catch {}
+    gameModeActive = true;
+    gameModeBtn.classList.add('active');
+    gameModeLabel.textContent = 'Locked';
+  } else {
+    if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    gameModeActive = false;
+    gameModeBtn.classList.remove('active');
+    gameModeLabel.textContent = 'Game Mode';
+  }
+}
+
+gameModeBtn.addEventListener('click', toggleGameMode);
+window.addEventListener('popstate', () => {
+  if (gameModeActive) history.pushState({ smartmouseLock: true }, '');
+});
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && gameModeActive) {
+    gameModeActive = false;
+    gameModeBtn.classList.remove('active');
+    gameModeLabel.textContent = 'Game Mode';
+  }
+});
+
+// ── Corner Settings Hold Guard ──
+let holdTimer = null;
+let holdAnimRaf = null;
+let holdStart = 0;
+const HOLD_MS = 400;
+const RING_CIRC = 119.38;
+
+function resetHoldRing() {
+  holdRing.style.strokeDashoffset = RING_CIRC;
+  clearTimeout(holdTimer);
+  cancelAnimationFrame(holdAnimRaf);
+}
+
+function animateHoldRing() {
+  const pct = Math.min(1, (performance.now() - holdStart) / HOLD_MS);
+  holdRing.style.strokeDashoffset = RING_CIRC * (1 - pct);
+  if (pct < 1) holdAnimRaf = requestAnimationFrame(animateHoldRing);
+}
+
+settingsTrigger.addEventListener('pointerdown', (e) => {
+  if (isPalm(e)) return;
+  e.stopPropagation();
+  sound.unlock();
+  if (!settings.settings_hold_guard) {
+    settingsSheet.classList.remove('hidden');
+    return;
+  }
+  holdStart = performance.now();
+  animateHoldRing();
+  holdTimer = setTimeout(() => {
+    resetHoldRing();
+    haptic(18);
+    settingsSheet.classList.remove('hidden');
+  }, HOLD_MS);
+});
+
+settingsTrigger.addEventListener('pointerup', resetHoldRing);
+settingsTrigger.addEventListener('pointercancel', resetHoldRing);
+settingsTrigger.addEventListener('pointerleave', resetHoldRing);
+closeSettingsBtn.addEventListener('click', () => settingsSheet.classList.add('hidden'));
+
+// ── Settings Sync ──
+function applySettingsToUI() {
+  document.documentElement.style.setProperty('--btn-height', `${settings.button_height_pct}dvh`);
+  document.documentElement.style.setProperty('--btn-offset', `${settings.button_offset_px}px`);
+  document.documentElement.style.setProperty('--scroll-width', `${settings.scroll_width_pct}%`);
+
+  sound.enabled = settings.sound_enabled;
+  sound.volume = settings.sound_volume;
+  fusion.configure({
+    sensitivity: settings.desk_sensitivity,
+    accThreshold: settings.desk_threshold_acc,
+    rotThreshold: settings.desk_threshold_rot,
+  });
+
+  modeBadge.textContent = settings.tracking_mode === 'desk' ? 'DESK IMU' : 'TRACKPAD';
+  deskActions.classList.toggle('hidden', settings.tracking_mode !== 'desk');
+  modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === settings.tracking_mode));
+
+  sSensitivity.value = settings.sensitivity;
+  vSensitivity.textContent = `${Number(settings.sensitivity).toFixed(2)}x`;
+  sScrollSpeed.value = settings.scroll_speed;
+  vScrollSpeed.textContent = `${Number(settings.scroll_speed).toFixed(1)}x`;
+  sNaturalScroll.checked = settings.natural_scroll;
+
+  sBtnHeight.value = settings.button_height_pct;
+  vBtnHeight.textContent = `${settings.button_height_pct}%`;
+  sBtnOffset.value = settings.button_offset_px;
+  vBtnOffset.textContent = `${settings.button_offset_px}px`;
+  sScrollWidth.value = settings.scroll_width_pct;
+  vScrollWidth.textContent = `${settings.scroll_width_pct}%`;
+
+  sPalm.value = settings.palm_rejection_px;
+  vPalm.textContent = settings.palm_rejection_px === 0 ? 'Off' : `${settings.palm_rejection_px}px`;
+  sSoundEnabled.checked = settings.sound_enabled;
+  sSoundVol.value = settings.sound_volume;
+  vSoundVol.textContent = `${Math.round(settings.sound_volume * 100)}%`;
+  sHoldGuard.checked = settings.settings_hold_guard;
+  sHaptics.checked = settings.haptics_enabled;
+}
+
+function pushSettings(patch) {
+  settings = { ...settings, ...patch };
+  localStorage.setItem('smartmouse_settings', JSON.stringify(settings));
+  applySettingsToUI();
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'update_settings', settings }));
+  }
+}
+
+modeButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    pushSettings({ tracking_mode: btn.dataset.mode });
+    if (btn.dataset.mode === 'desk') enableDeskSensors();
+  });
+});
+
+sSensitivity.addEventListener('input', () => pushSettings({ sensitivity: parseFloat(sSensitivity.value) }));
+sScrollSpeed.addEventListener('input', () => pushSettings({ scroll_speed: parseFloat(sScrollSpeed.value) }));
+sNaturalScroll.addEventListener('change', () => pushSettings({ natural_scroll: sNaturalScroll.checked }));
+sBtnHeight.addEventListener('input', () => pushSettings({ button_height_pct: parseInt(sBtnHeight.value, 10) }));
+sBtnOffset.addEventListener('input', () => pushSettings({ button_offset_px: parseInt(sBtnOffset.value, 10) }));
+sScrollWidth.addEventListener('input', () => pushSettings({ scroll_width_pct: parseInt(sScrollWidth.value, 10) }));
+sPalm.addEventListener('input', () => pushSettings({ palm_rejection_px: parseInt(sPalm.value, 10) }));
+sSoundEnabled.addEventListener('change', () => pushSettings({ sound_enabled: sSoundEnabled.checked }));
+sSoundVol.addEventListener('input', () => pushSettings({ sound_volume: parseFloat(sSoundVol.value) }));
+sHoldGuard.addEventListener('change', () => pushSettings({ settings_hold_guard: sHoldGuard.checked }));
+sHaptics.addEventListener('change', () => pushSettings({ haptics_enabled: sHaptics.checked }));
+
+applySettingsToUI();

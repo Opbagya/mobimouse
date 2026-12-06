@@ -1,0 +1,379 @@
+mod config;
+mod mdns;
+mod mouse;
+mod tls;
+
+use axum::{
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Query, State,
+    },
+    http::{header, StatusCode},
+    response::{Html, IntoResponse, Response},
+    routing::get,
+    Json, Router,
+};
+use config::{load_settings, save_settings, AppSettings, SharedSettings};
+use mouse::{spawn_mouse_thread, MouseBtn, MouseCommand};
+use qrcode::{render::svg, QrCode};
+use serde::{Deserialize, Serialize};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    mpsc::Sender,
+    Arc, RwLock,
+};
+use tokio::sync::broadcast;
+use tower_http::cors::CorsLayer;
+
+const HTTP_PORT: u16 = 8787;
+const HTTPS_PORT: u16 = 8788;
+
+const INDEX_HTML: &str = include_str!("../pages/index.html");
+const STYLES_CSS: &str = include_str!("../pages/styles.css");
+const APP_JS: &str = include_str!("../pages/app.js");
+const DESK_FUSION_JS: &str = include_str!("../pages/desk-fusion.js");
+const SOUND_JS: &str = include_str!("../pages/sound.js");
+const SW_JS: &str = include_str!("../pages/sw.js");
+const MANIFEST_JSON: &str = include_str!("../pages/manifest.webmanifest");
+const ICON_SVG: &str = include_str!("../pages/icon.svg");
+
+#[derive(Clone)]
+struct AppState {
+    mouse_tx: Sender<MouseCommand>,
+    settings: SharedSettings,
+    broadcast_tx: broadcast::Sender<String>,
+    connected_phones: Arc<AtomicUsize>,
+    lan_ip: Option<IpAddr>,
+}
+
+#[derive(Serialize)]
+struct ServerInfo {
+    lan_ip: String,
+    http_port: u16,
+    https_port: u16,
+    mdns_host: String,
+    http_url: String,
+    https_url: String,
+    connected_phones: usize,
+    os: &'static str,
+}
+
+#[derive(Deserialize)]
+struct QrQuery {
+    mode: Option<String>,
+}
+
+#[tokio::main]
+async fn main() {
+    let no_open = std::env::args().any(|a| a == "--no-open");
+
+    let lan_ip = local_ip_address::local_ip().ok();
+    let settings = Arc::new(RwLock::new(load_settings()));
+    let mouse_tx = spawn_mouse_thread();
+    let (broadcast_tx, _) = broadcast::channel::<String>(64);
+    let connected_phones = Arc::new(AtomicUsize::new(0));
+
+    let _mdns = lan_ip.and_then(|ip| mdns::start_mdns(HTTP_PORT, ip));
+
+    let state = AppState {
+        mouse_tx,
+        settings,
+        broadcast_tx,
+        connected_phones,
+        lan_ip,
+    };
+
+    let app = Router::new()
+        .route("/", get(serve_index))
+        .route("/trust", get(serve_trust))
+        .route("/styles.css", get(serve_css))
+        .route("/app.js", get(serve_app_js))
+        .route("/desk-fusion.js", get(serve_desk_fusion_js))
+        .route("/sound.js", get(serve_sound_js))
+        .route("/sw.js", get(serve_sw_js))
+        .route("/manifest.webmanifest", get(serve_manifest))
+        .route("/icon.svg", get(serve_icon))
+        .route("/api/info", get(api_info))
+        .route("/api/qr.svg", get(api_qr))
+        .route("/ws", get(ws_handler))
+        .layer(CorsLayer::permissive())
+        .with_state(state);
+
+    let ip_str = lan_ip
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let http_url = format!("http://{ip_str}:{HTTP_PORT}");
+    let https_url = format!("https://{ip_str}:{HTTPS_PORT}");
+
+    println!();
+    println!("  MobiMouse Receiver (Rust)");
+    println!("  ───────────────────────────────────────────────");
+    println!("  Laptop Hub        : http://127.0.0.1:{HTTP_PORT}");
+    println!("  Phone (HTTP)      : {http_url}");
+    println!("  Phone (HTTPS/IMU) : {https_url}");
+    println!("  mDNS Shortcut     : http://mobimouse.local:{HTTP_PORT}");
+    println!();
+    println!("  Scan on your phone (same Wi-Fi or Phone Hotspot):");
+    if let Err(e) = qr2term::print_qr(&http_url) {
+        eprintln!("  (QR print failed: {e})");
+    }
+    println!();
+
+    // Start HTTPS server for iOS/Android DeviceMotionEvent + Cloudflare Pages WSS
+    let app_https = app.clone();
+    tokio::spawn(async move {
+        match tls::build_tls_config(lan_ip).await {
+            Ok(tls_cfg) => {
+                let addr = SocketAddr::from(([0, 0, 0, 0], HTTPS_PORT));
+                if let Err(e) = axum_server::bind_rustls(addr, tls_cfg)
+                    .serve(app_https.into_make_service())
+                    .await
+                {
+                    eprintln!("[https] Server error: {e}");
+                }
+            }
+            Err(e) => eprintln!("[https] TLS init failed: {e}"),
+        }
+    });
+
+    if !no_open {
+        let dash = format!("http://127.0.0.1:{HTTP_PORT}");
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            let _ = open::that(dash);
+        });
+    }
+
+    let http_addr = SocketAddr::from(([0, 0, 0, 0], HTTP_PORT));
+    let listener = tokio::net::TcpListener::bind(http_addr)
+        .await
+        .expect("Failed to bind HTTP port 8787");
+    axum::serve(listener, app).await.expect("HTTP server failed");
+}
+
+async fn serve_index() -> Html<&'static str> {
+    Html(INDEX_HTML)
+}
+
+async fn serve_trust() -> Html<&'static str> {
+    Html("<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><style>body{background:#111315;color:#F5F5F2;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}a{color:#FF5A1F;font-weight:600}</style></head><body><div><h2>Laptop Trusted</h2><p>You can close this tab and return to MobiMouse.</p></div></body></html>")
+}
+
+fn asset(content: &'static str, mime: &'static str) -> Response {
+    (StatusCode::OK, [(header::CONTENT_TYPE, mime)], content).into_response()
+}
+
+async fn serve_css() -> Response {
+    asset(STYLES_CSS, "text/css; charset=utf-8")
+}
+
+async fn serve_app_js() -> Response {
+    asset(APP_JS, "application/javascript; charset=utf-8")
+}
+
+async fn serve_desk_fusion_js() -> Response {
+    asset(DESK_FUSION_JS, "application/javascript; charset=utf-8")
+}
+
+async fn serve_sound_js() -> Response {
+    asset(SOUND_JS, "application/javascript; charset=utf-8")
+}
+
+async fn serve_sw_js() -> Response {
+    asset(SW_JS, "application/javascript; charset=utf-8")
+}
+
+async fn serve_manifest() -> Response {
+    asset(MANIFEST_JSON, "application/manifest+json; charset=utf-8")
+}
+
+async fn serve_icon() -> Response {
+    asset(ICON_SVG, "image/svg+xml")
+}
+
+async fn api_info(State(state): State<AppState>) -> Json<ServerInfo> {
+    let ip_str = state
+        .lan_ip
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    Json(ServerInfo {
+        lan_ip: ip_str.clone(),
+        http_port: HTTP_PORT,
+        https_port: HTTPS_PORT,
+        mdns_host: "mobimouse.local".to_string(),
+        http_url: format!("http://{ip_str}:{HTTP_PORT}"),
+        https_url: format!("https://{ip_str}:{HTTPS_PORT}"),
+        connected_phones: state.connected_phones.load(Ordering::Relaxed),
+        os: std::env::consts::OS,
+    })
+}
+
+async fn api_qr(State(state): State<AppState>, Query(q): Query<QrQuery>) -> Response {
+    let ip_str = state
+        .lan_ip
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let url = if q.mode.as_deref() == Some("https") {
+        format!("https://{ip_str}:{HTTPS_PORT}")
+    } else {
+        format!("http://{ip_str}:{HTTP_PORT}")
+    };
+
+    let code = QrCode::new(url.as_bytes()).unwrap();
+    let svg_str = code
+        .render::<svg::Color>()
+        .min_dimensions(200, 200)
+        .dark_color(svg::Color("#111315"))
+        .light_color(svg::Color("#F5F5F2"))
+        .quiet_zone(true)
+        .build();
+
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
+        svg_str,
+    )
+        .into_response()
+}
+
+async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+    ws.on_upgrade(move |socket| handle_socket(socket, state))
+}
+
+async fn handle_socket(mut socket: WebSocket, state: AppState) {
+    let mut rx = state.broadcast_tx.subscribe();
+    let mut is_phone = false;
+
+    // Send initial settings immediately (drop RwLockReadGuard before .await)
+    let init_msg = state.settings.read().ok().map(|s| {
+        serde_json::json!({
+            "type": "settings",
+            "settings": *s,
+            "connected_phones": state.connected_phones.load(Ordering::Relaxed),
+        })
+        .to_string()
+    });
+    if let Some(msg) = init_msg {
+        let _ = socket.send(Message::Text(msg.into())).await;
+    }
+
+    loop {
+        tokio::select! {
+            biased;
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Binary(bin))) => {
+                        handle_binary(&bin, &state.mouse_tx);
+                    }
+                    Some(Ok(Message::Text(txt))) => {
+                        if let Some(reply) = handle_text(&txt, &state, &mut is_phone) {
+                            let _ = socket.send(Message::Text(reply.into())).await;
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    _ => {}
+                }
+            }
+            bcast = rx.recv() => {
+                if let Ok(msg) = bcast {
+                    if socket.send(Message::Text(msg.into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if is_phone {
+        let count = state.connected_phones.fetch_sub(1, Ordering::SeqCst).saturating_sub(1);
+        let status = serde_json::json!({ "type": "status", "connected_phones": count });
+        let _ = state.broadcast_tx.send(status.to_string());
+    }
+}
+
+fn handle_binary(bin: &[u8], mouse_tx: &Sender<MouseCommand>) {
+    if bin.is_empty() {
+        return;
+    }
+    match bin[0] {
+        // 0x01: MoveRel (f32 dx, f32 dy)
+        0x01 if bin.len() >= 9 => {
+            let dx = f32::from_le_bytes([bin[1], bin[2], bin[3], bin[4]]);
+            let dy = f32::from_le_bytes([bin[5], bin[6], bin[7], bin[8]]);
+            if dx.is_finite() && dy.is_finite() {
+                let _ = mouse_tx.send(MouseCommand::MoveRel(dx, dy));
+            }
+        }
+        // 0x02: Button (u8 btn, u8 action: 0=up, 1=down, 2=click)
+        0x02 if bin.len() >= 3 => {
+            let btn = match bin[1] {
+                1 => MouseBtn::Right,
+                2 => MouseBtn::Middle,
+                _ => MouseBtn::Left,
+            };
+            match bin[2] {
+                0 => { let _ = mouse_tx.send(MouseCommand::Button(btn, false)); }
+                1 => { let _ = mouse_tx.send(MouseCommand::Button(btn, true)); }
+                _ => { let _ = mouse_tx.send(MouseCommand::Click(btn)); }
+            }
+        }
+        // 0x03: Scroll (f32 delta)
+        0x03 if bin.len() >= 5 => {
+            let delta = f32::from_le_bytes([bin[1], bin[2], bin[3], bin[4]]);
+            if delta.is_finite() {
+                let _ = mouse_tx.send(MouseCommand::Scroll(delta));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn handle_text(txt: &str, state: &AppState, is_phone: &mut bool) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(txt).ok()?;
+    let msg_type = val.get("type")?.as_str()?;
+
+    match msg_type {
+        "hello" => {
+            if val.get("role").and_then(|r| r.as_str()) == Some("phone") && !*is_phone {
+                *is_phone = true;
+                let count = state.connected_phones.fetch_add(1, Ordering::SeqCst) + 1;
+                let status = serde_json::json!({ "type": "status", "connected_phones": count });
+                let _ = state.broadcast_tx.send(status.to_string());
+            }
+            None
+        }
+        "ping" => {
+            let t = val.get("t").cloned().unwrap_or(serde_json::json!(0));
+            Some(serde_json::json!({ "type": "pong", "t": t }).to_string())
+        }
+        "get_settings" => {
+            let s = state.settings.read().ok()?;
+            Some(
+                serde_json::json!({
+                    "type": "settings",
+                    "settings": *s,
+                    "connected_phones": state.connected_phones.load(Ordering::Relaxed),
+                })
+                .to_string(),
+            )
+        }
+        "update_settings" => {
+            let patch = val.get("settings")?;
+            let new_settings: AppSettings = serde_json::from_value(patch.clone()).ok()?;
+            if let Ok(mut guard) = state.settings.write() {
+                *guard = new_settings.clone();
+                save_settings(&guard);
+            }
+            let out = serde_json::json!({
+                "type": "settings",
+                "settings": new_settings,
+                "connected_phones": state.connected_phones.load(Ordering::Relaxed),
+            })
+            .to_string();
+            let _ = state.broadcast_tx.send(out);
+            None
+        }
+        _ => None,
+    }
+}
