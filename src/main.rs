@@ -33,6 +33,7 @@ const HTTPS_PORT: u16 = 8788;
 const INDEX_HTML: &str = include_str!("../pages/index.html");
 const STYLES_CSS: &str = include_str!("../pages/styles.css");
 const APP_JS: &str = include_str!("../pages/app.js");
+const JSQR_JS: &str = include_str!("../pages/jsQR.js");
 const DESK_FUSION_JS: &str = include_str!("../pages/desk-fusion.js");
 const SOUND_JS: &str = include_str!("../pages/sound.js");
 const SW_JS: &str = include_str!("../pages/sw.js");
@@ -47,6 +48,7 @@ pub struct AppState {
     pub connected_phones: Arc<AtomicUsize>,
     pub lan_ip: Option<IpAddr>,
     pub session_id: String,
+    pub disconnect_tx: broadcast::Sender<()>,
 }
 
 #[derive(Serialize)]
@@ -87,12 +89,13 @@ async fn main() {
     let settings = Arc::new(RwLock::new(load_settings()));
     let mouse_tx = spawn_mouse_thread();
     let (broadcast_tx, _) = broadcast::channel::<String>(64);
+    let (disconnect_tx, _) = broadcast::channel::<()>(8);
     let connected_phones = Arc::new(AtomicUsize::new(0));
     let session_id: String = {
         use rand::Rng;
         const CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
         let mut rng = rand::thread_rng();
-        (0..8).map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char).collect()
+        (0..12).map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char).collect()
     };
 
     let _mdns = lan_ip.and_then(|ip| mdns::start_mdns(HTTP_PORT, ip));
@@ -104,6 +107,7 @@ async fn main() {
         connected_phones,
         lan_ip,
         session_id: session_id.clone(),
+        disconnect_tx,
     };
 
     // Start WebRTC DataChannel peer loop (zero certificate warning!)
@@ -115,6 +119,7 @@ async fn main() {
         .route("/trust", get(serve_trust))
         .route("/styles.css", get(serve_css))
         .route("/app.js", get(serve_app_js))
+        .route("/jsQR.js", get(serve_jsqr_js))
         .route("/desk-fusion.js", get(serve_desk_fusion_js))
         .route("/sound.js", get(serve_sound_js))
         .route("/sw.js", get(serve_sw_js))
@@ -122,6 +127,7 @@ async fn main() {
         .route("/icon.svg", get(serve_icon))
         .route("/api/info", get(api_info))
         .route("/api/qr.svg", get(api_qr))
+        .route("/api/disconnect", axum::routing::post(api_disconnect))
         .route("/ws", get(ws_handler))
         .layer(CorsLayer::permissive())
         .with_state(state);
@@ -231,14 +237,20 @@ async fn serve_connect() -> Html<&'static str> {
     <div class="qr"><img src="/api/qr.svg" alt="QR Code"></div>
     <div><span class="pill"><span class="dot" id="dot"></span><span id="status">Waiting for phone...</span></span></div>
     <div id="connectedBanner" style="display:none;margin-top:14px;padding:10px 14px;border-radius:12px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-size:13px;font-weight:600;">Phone Connected — You can minimize this window</div>
+    <button id="disconnectBtn" type="button" style="display:none;margin-top:12px;width:100%;padding:10px 14px;border-radius:12px;background:transparent;border:1px solid #FF5A5F;color:#FF5A5F;font-size:13px;font-weight:600;cursor:pointer;">Disconnect Phone</button>
     <div class="ip" id="ip"></div>
+    <div style="margin-top:10px;font-size:11px;color:#6B7280;line-height:1.45;">If macOS asks whether to allow incoming connections, click <strong>Allow</strong>.</div>
   </div>
   <script>
     function setConn(n){
-      const d=document.getElementById('dot'),s=document.getElementById('status'),b=document.getElementById('connectedBanner');
-      if(n>0){d.classList.add('live');s.textContent=n+' Phone Connected';b.style.display='block';}
-      else{d.classList.remove('live');s.textContent='Waiting for phone...';b.style.display='none';}
+      const d=document.getElementById('dot'),s=document.getElementById('status'),b=document.getElementById('connectedBanner'),x=document.getElementById('disconnectBtn');
+      if(n>0){d.classList.add('live');s.textContent=n+' Phone Connected';b.style.display='block';x.style.display='block';}
+      else{d.classList.remove('live');s.textContent='Waiting for phone...';b.style.display='none';x.style.display='none';}
     }
+    document.getElementById('disconnectBtn').addEventListener('click',()=>{
+      fetch('/api/disconnect',{method:'POST'}).catch(()=>{});
+      setConn(0);
+    });
     fetch('/api/info').then(r=>r.json()).then(d=>{
       document.getElementById('ip').textContent = 'Laptop IP: ' + d.lan_ip;
       setConn(d.connected_phones);
@@ -264,6 +276,10 @@ async fn serve_css() -> Response {
 
 async fn serve_app_js() -> Response {
     asset(APP_JS, "application/javascript; charset=utf-8")
+}
+
+async fn serve_jsqr_js() -> Response {
+    asset(JSQR_JS, "application/javascript; charset=utf-8")
 }
 
 async fn serve_desk_fusion_js() -> Response {
@@ -301,6 +317,11 @@ async fn api_info(State(state): State<AppState>) -> Json<ServerInfo> {
         connected_phones: state.connected_phones.load(Ordering::Relaxed),
         os: std::env::consts::OS,
     })
+}
+
+async fn api_disconnect(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let _ = state.disconnect_tx.send(());
+    Json(serde_json::json!({ "ok": true }))
 }
 
 async fn api_qr(State(state): State<AppState>, Query(_q): Query<QrQuery>) -> Response {

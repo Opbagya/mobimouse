@@ -22,6 +22,8 @@ qrcode = "0.14"
 ureq = { version = "2", features = ["json"] }
 hostname = "0.4"
 webrtc = "0.12"
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
 rand = "0.8"
 
 [profile.release]

@@ -218,7 +218,14 @@ async function openDesktopQrModal() {
       </div>
       <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-top:6px;">Laptop IP: ${info.lan_ip}</div>
       ${statusHtml}
+      <button type="button" id="modalDisconnectBtn" style="margin-top:10px;width:100%;padding:9px 12px;border-radius:10px;background:transparent;border:1px solid var(--err);color:var(--err);font-size:12px;font-weight:600;cursor:pointer;">Disconnect Phone</button>
     `;
+    const modalDisconnectBtn = document.getElementById('modalDisconnectBtn');
+    modalDisconnectBtn.addEventListener('click', async () => {
+      modalDisconnectBtn.textContent = 'Disconnected';
+      try { await fetch('http://127.0.0.1:8787/api/disconnect', { method: 'POST', mode: 'cors' }); } catch {}
+      setTimeout(() => { modalDisconnectBtn.textContent = 'Disconnect Phone'; }, 1500);
+    });
     const pollModal = setInterval(async () => {
       if (desktopQrModal.classList.contains('hidden')) { clearInterval(pollModal); return; }
       try {
@@ -228,6 +235,9 @@ async function openDesktopQrModal() {
         if (b && d.connected_phones > 0) {
           b.style.cssText = 'margin-top:10px;padding:9px 12px;border-radius:10px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-size:12px;font-weight:600;';
           b.textContent = 'Phone Connected — You can minimize this window';
+        } else if (b && d.connected_phones === 0) {
+          b.style.cssText = 'margin-top:10px;font-size:12px;color:var(--text-muted);';
+          b.textContent = 'Waiting for phone scan...';
         }
       } catch {}
     }, 1000);
@@ -318,11 +328,18 @@ wpUpload.addEventListener('change', (e) => {
 
 applyWallpaper();
 
-// ── Unified Transport (WebRTC DataChannel Primary + WebSocket Fallback) ──
-let ws = null;
+// ── Transport: WebRTC DataChannel over Wi-Fi (signaling via Worker) ──
+let ws = null;              // direct LAN WebSocket fallback (manual mode only)
 let rtcPc = null;
 let rtcDc = null;
+let sigWs = null;           // signaling WebSocket
 let reconnectTimer = null;
+let connectTimer = null;
+let pendingCandidates = [];
+let closingOnPurpose = false;
+
+const SIGNAL_WS = 'wss://mobimouse-signal.onkars.workers.dev/ws';
+
 const moveBuf = new ArrayBuffer(9);
 const moveView = new DataView(moveBuf);
 const btnBuf = new ArrayBuffer(3);
@@ -398,25 +415,87 @@ function handleIncomingText(txt) {
   } catch {}
 }
 
-function closeAllTransports() {
-  clearTimeout(reconnectTimer);
-  if (rtcDc) { try { rtcDc.close(); } catch {} rtcDc = null; }
-  if (rtcPc) { try { rtcPc.close(); } catch {} rtcPc = null; }
-  if (ws) { ws.onclose = null; try { ws.close(); } catch {} ws = null; }
+function setStatus(state, text, latency) {
+  statusDot.className = state === 'live' ? 'dot connected' : state === 'linking' ? 'dot' : 'dot error';
+  statusText.textContent = text;
+  if (latency !== undefined) latencyText.textContent = latency;
 }
 
-async function connectWebRTC(sid) {
+function markOffline(hint) {
+  clearTimeout(connectTimer);
+  setStatus('offline', 'Offline', '--ms');
+  disconnectBtn.classList.add('hidden');
+  phoneConnectCard.classList.remove('hidden');
+  if (hint) showConnectHint(hint);
+}
+
+function closeAllTransports() {
+  closingOnPurpose = true;
+  clearTimeout(reconnectTimer);
+  clearTimeout(connectTimer);
+  pendingCandidates = [];
+  if (rtcDc) { try { rtcDc.close(); } catch {} rtcDc = null; }
+  if (rtcPc) { try { rtcPc.close(); } catch {} rtcPc = null; }
+  if (sigWs) { try { sigWs.close(); } catch {} sigWs = null; }
+  if (ws) { ws.onclose = null; try { ws.close(); } catch {} ws = null; }
+  closingOnPurpose = false;
+}
+
+function showConnectHint(text) {
+  let el = document.getElementById('connectHint');
+  if (!el) {
+    el = document.createElement('p');
+    el.id = 'connectHint';
+    el.style.cssText = 'margin:8px 0 0;font-size:12px;line-height:1.45;color:var(--text-muted);text-align:center;';
+    phoneConnectCard.appendChild(el);
+  }
+  el.textContent = text;
+}
+
+function clearConnectHint() {
+  const el = document.getElementById('connectHint');
+  if (el) el.remove();
+}
+
+function connectWebRTC(sid) {
   if (!sid) return;
+  closingOnPurpose = true;
+  closeAllTransports();
+  closingOnPurpose = false;
+
   sessionToken = sid;
   localStorage.setItem('mobimouse_session', sid);
-  closeAllTransports();
+  clearConnectHint();
+  setStatus('linking', 'Linking', '--ms');
 
-  statusDot.className = 'dot';
-  statusText.textContent = 'Linking';
-
+  const wsUrl = `${SIGNAL_WS}?s=${encodeURIComponent(sid)}&role=phone`;
+  let socket;
   try {
-    const pc = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+    socket = new WebSocket(wsUrl);
+  } catch {
+    markOffline('Could not reach the connection service. Check your internet connection.');
+    return;
+  }
+  sigWs = socket;
+
+  let pc = null;
+  let answerSet = false;
+  let offered = false;
+  let peerReady = false;
+
+  const fail = (hint) => {
+    if (rtcPc && rtcPc !== pc) return;
+    markOffline(hint);
+    try { socket.close(); } catch {}
+  };
+
+  function ensurePeer() {
+    if (pc) return pc;
+    pc = new RTCPeerConnection({
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+      ],
     });
     rtcPc = pc;
     const dc = pc.createDataChannel('mobimouse', { ordered: false, maxRetransmits: 0 });
@@ -424,11 +503,13 @@ async function connectWebRTC(sid) {
     rtcDc = dc;
 
     dc.onopen = () => {
-      statusDot.className = 'dot connected';
-      statusText.textContent = 'Live';
+      clearTimeout(connectTimer);
+      clearConnectHint();
+      setStatus('live', 'Live', '--ms');
       phoneConnectCard.classList.add('hidden');
       disconnectBtn.classList.remove('hidden');
       sendControl({ type: 'hello', role: 'phone' });
+      sendControl({ type: 'get_settings' });
       if (settings.tracking_mode === 'desk') enableDeskSensors();
     };
 
@@ -437,50 +518,118 @@ async function connectWebRTC(sid) {
     };
 
     dc.onclose = () => {
-      statusDot.className = 'dot error';
-      statusText.textContent = 'Offline';
-      latencyText.textContent = '--ms';
-      disconnectBtn.classList.add('hidden');
-      phoneConnectCard.classList.remove('hidden');
+      if (!closingOnPurpose) {
+        localStorage.removeItem('mobimouse_session');
+        sessionToken = '';
+        markOffline('Laptop disconnected. Open MobiMouse on your computer and scan the new QR.');
+      }
     };
 
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-
-    // Wait briefly for local ICE candidates to gather
-    await new Promise((res) => {
-      if (pc.iceGatheringState === 'complete') return res();
-      const t = setTimeout(res, 600);
-      pc.onicegatheringstatechange = () => {
-        if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); }
-      };
-    });
-
-    await fetch(`/api/signal?s=${encodeURIComponent(sid)}&role=offer`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sdp: pc.localDescription.sdp }),
-    });
-
-    // Poll for Rust laptop answer (up to 10s)
-    for (let i = 0; i < 30; i++) {
-      if (rtcPc !== pc) return;
-      await new Promise((r) => setTimeout(r, 320));
-      const r = await fetch(`/api/signal?s=${encodeURIComponent(sid)}&role=answer`);
-      const data = await r.json();
-      if (data && data.sdp) {
-        await pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
-        return;
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'candidate', candidate: ev.candidate.toJSON() }));
       }
-    }
-    throw new Error('WebRTC timeout');
-  } catch {
-    statusDot.className = 'dot error';
-    statusText.textContent = 'Offline';
-    phoneConnectCard.classList.remove('hidden');
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (!pc) return;
+      if (pc.connectionState === 'failed') {
+        fail('Could not reach your laptop. Make sure both devices are on the same Wi-Fi and scan again.');
+      }
+    };
+
+    return pc;
   }
+
+  async function sendOffer() {
+    if (offered) return;
+    offered = true;
+    try {
+      const peer = ensurePeer();
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'offer', sdp: offer.sdp }));
+      }
+    } catch {
+      fail('Could not start the connection. Tap Scan and try again.');
+    }
+  }
+
+  function restartOffer() {
+    if (answerSet || (rtcDc && rtcDc.readyState === 'open')) return;
+    offered = false;
+    answerSet = false;
+    if (pc) { try { pc.close(); } catch {} pc = null; rtcPc = null; rtcDc = null; }
+    pendingCandidates = [];
+    sendOffer();
+  }
+
+  socket.onopen = () => {
+    setStatus('linking', 'Linking', '--ms');
+  };
+
+  socket.onmessage = async (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+
+    if (msg.type === 'room') {
+      peerReady = !!msg.peer;
+      if (peerReady) {
+        clearConnectHint();
+        sendOffer();
+      } else {
+        showConnectHint('Looking for your laptop… open MobiMouse on it if it is not running.');
+      }
+    } else if (msg.type === 'peer-joined') {
+      peerReady = true;
+      clearConnectHint();
+      if (offered) restartOffer(); else sendOffer();
+    } else if (msg.type === 'answer' && pc && msg.sdp) {
+      try {
+        await pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
+        answerSet = true;
+        for (const c of pendingCandidates) {
+          try { await pc.addIceCandidate(c); } catch {}
+        }
+        pendingCandidates = [];
+      } catch {
+        fail('Connection handshake failed. Scan the QR code again.');
+      }
+    } else if (msg.type === 'candidate' && msg.candidate) {
+      if (pc && answerSet) {
+        try { await pc.addIceCandidate(msg.candidate); } catch {}
+      } else {
+        pendingCandidates.push(msg.candidate);
+      }
+    } else if (msg.type === 'peer-left' || msg.type === 'bye') {
+      fail('Laptop disconnected.');
+    }
+  };
+
+  socket.onerror = () => {
+    if (!isTransportOpen()) fail('Could not reach the connection service.');
+  };
+
+  socket.onclose = () => {
+    if (!closingOnPurpose && !isTransportOpen()) {
+      fail('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
+    }
+  };
+
+  clearTimeout(connectTimer);
+  setTimeout(() => {
+    if (socket.readyState === WebSocket.OPEN && !offered) sendOffer();
+  }, 1200);
+  connectTimer = setTimeout(() => {
+    if (!isTransportOpen()) {
+      fail('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
+    }
+  }, 9000);
 }
 
+// Direct LAN WebSocket (only used from Settings → Manual connection, or when
+// the page itself is served by the laptop on http://<ip>:8787).
 function connectToHost(host) {
   if (!host) {
     phoneConnectCard.classList.remove('hidden');
@@ -495,18 +644,17 @@ function connectToHost(host) {
   const port = useSecure ? 8788 : 8787;
   const proto = useSecure ? 'wss:' : 'ws:';
 
-  statusDot.className = 'dot';
-  statusText.textContent = 'Linking';
+  setStatus('linking', 'Linking', '--ms');
 
   ws = new WebSocket(`${proto}//${targetHost}:${port}/ws`);
   ws.binaryType = 'arraybuffer';
 
   ws.onopen = () => {
-    statusDot.className = 'dot connected';
-    statusText.textContent = 'Live';
+    setStatus('live', 'Live', '--ms');
     phoneConnectCard.classList.add('hidden');
     disconnectBtn.classList.remove('hidden');
     sendControl({ type: 'hello', role: 'phone' });
+    sendControl({ type: 'get_settings' });
     if (settings.tracking_mode === 'desk') enableDeskSensors();
   };
 
@@ -515,9 +663,7 @@ function connectToHost(host) {
   };
 
   ws.onclose = () => {
-    statusDot.className = 'dot error';
-    statusText.textContent = 'Offline';
-    latencyText.textContent = '--ms';
+    setStatus('offline', 'Offline', '--ms');
     disconnectBtn.classList.add('hidden');
     phoneConnectCard.classList.remove('hidden');
     reconnectTimer = setTimeout(() => connectToHost(targetHost), 2000);
@@ -533,15 +679,16 @@ phoneConnectBtn.addEventListener('click', () => {
 
 disconnectBtn.addEventListener('click', () => {
   closeAllTransports();
-  statusDot.className = 'dot error';
-  statusText.textContent = 'Offline';
-  latencyText.textContent = '--ms';
+  localStorage.removeItem('mobimouse_session');
+  sessionToken = '';
+  setStatus('offline', 'Offline', '--ms');
   disconnectBtn.classList.add('hidden');
   phoneConnectCard.classList.remove('hidden');
+  showConnectHint('Disconnected. Scan the QR on your laptop to reconnect.');
   closeSettings();
 });
 
-// ── In-App Fullscreen QR Scanner ──
+// ── In-App Fullscreen QR Scanner (BarcodeDetector + jsQR for iOS) ──
 let qrStream = null;
 let qrTimer = null;
 
@@ -555,46 +702,85 @@ function stopQrCam() {
   qrCamWrap.classList.add('hidden');
 }
 
+function handleScannedValue(raw) {
+  let url;
+  try { url = new URL(raw, location.origin); } catch { return false; }
+  let sid = url.searchParams.get('s') || '';
+  const h = url.searchParams.get('host') || '';
+  // Accept plain tokens and legacy receiver URLs too.
+  if (!sid && /^[A-Za-z0-9]{6,32}$/.test(raw.trim())) sid = raw.trim();
+  if (!sid && h && url.port === '8787') {
+    // Local receiver page: its own URL contains the token under ?s=
+    sid = url.searchParams.get('token') || '';
+  }
+  if (sid) {
+    stopQrCam();
+    connectWebRTC(sid);
+    return true;
+  }
+  if (h) {
+    stopQrCam();
+    connectToHost(h);
+    return true;
+  }
+  return false;
+}
+
 qrCloseBtn.addEventListener('click', stopQrCam);
 
 qrScanBtn.addEventListener('click', async () => {
+  clearConnectHint();
   scanHint.classList.add('hidden');
-  if (!('BarcodeDetector' in window) || !navigator.mediaDevices?.getUserMedia) {
+  const hasNative = 'BarcodeDetector' in window;
+  const hasJsQr = typeof window.jsQR === 'function';
+  if (!navigator.mediaDevices?.getUserMedia || (!hasNative && !hasJsQr)) {
     scanHint.classList.remove('hidden');
     return;
   }
   try {
-    qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    qrStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false,
+    });
     qrVideo.srcObject = qrStream;
+    qrVideo.setAttribute('playsinline', 'true');
     await qrVideo.play();
     qrCamWrap.classList.remove('hidden');
 
-    const detector = new BarcodeDetector({ formats: ['qr_code'] });
-    qrTimer = setInterval(async () => {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const detector = hasNative ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+
+    const scanOnce = async () => {
+      if (!qrStream) return;
       try {
-        const codes = await detector.detect(qrVideo);
-        if (codes.length > 0 && codes[0].rawValue) {
-          const url = new URL(codes[0].rawValue);
-          const sid = url.searchParams.get('s');
-          const h = url.searchParams.get('host');
-          if (sid) {
-            stopQrCam();
-            connectWebRTC(sid);
-          } else if (h) {
-            stopQrCam();
-            connectToHost(h);
-          }
+        if (detector) {
+          const codes = await detector.detect(qrVideo);
+          if (codes.length && codes[0].rawValue) handleScannedValue(codes[0].rawValue);
+          return;
         }
+        if (!hasJsQr || !qrVideo.videoWidth) return;
+        const w = Math.min(640, qrVideo.videoWidth);
+        const h = Math.round((qrVideo.videoHeight / qrVideo.videoWidth) * w);
+        canvas.width = w;
+        canvas.height = h;
+        ctx.drawImage(qrVideo, 0, 0, w, h);
+        const image = ctx.getImageData(0, 0, w, h);
+        const code = window.jsQR(image.data, w, h, { inversionAttempts: 'dontInvert' });
+        if (code && code.data) handleScannedValue(code.data);
       } catch {}
-    }, 300);
+    };
+
+    qrTimer = setInterval(scanOnce, 220);
+    scanOnce();
   } catch {
     scanHint.classList.remove('hidden');
   }
 });
 
-if (sessionToken) {
+if (sessionToken && isMobile) {
   connectWebRTC(sessionToken);
-} else if (targetHost) {
+} else if (targetHost && (location.port === '8787' || location.port === '8788')) {
   connectToHost(targetHost);
 } else {
   phoneConnectCard.classList.remove('hidden');

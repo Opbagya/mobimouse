@@ -1,52 +1,183 @@
+//! WebRTC peer link between the phone and this laptop.
+//!
+//! The handshake (offer / answer / ICE candidates) travels through the tiny
+//! MobiMouse signaling Worker (`worker/`). Once the handshake is done the
+//! DataChannel is direct: mouse packets never leave the local network.
+//!
+//! Signaling is a real-time WebSocket to a Durable Object, which is strongly
+//! consistent. (The previous version stored handshake messages in Workers KV,
+//! whose reads can be cached for up to 60 seconds — that is why connections
+//! were slow or never completed.)
+
 use crate::{handle_binary, handle_text, AppState};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::Value;
 use std::sync::{atomic::Ordering, Arc};
-use tokio::sync::Mutex;
+use std::time::Duration;
+use tokio::sync::{broadcast, Mutex};
+use tokio_tungstenite::{connect_async, tungstenite::Message as WsMessage};
 use webrtc::api::APIBuilder;
 use webrtc::data_channel::data_channel_message::DataChannelMessage;
+use webrtc::ice_transport::ice_candidate::{RTCIceCandidate, RTCIceCandidateInit};
 use webrtc::ice_transport::ice_server::RTCIceServer;
 use webrtc::peer_connection::configuration::RTCConfiguration;
 use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
+use webrtc::peer_connection::RTCPeerConnection;
+
+/// Deployed signaling Worker (Cloudflare Workers + Durable Object).
+const SIGNAL_BASE: &str = "wss://mobimouse-signal.onkars.workers.dev/ws";
+
+type Sink = Arc<
+    Mutex<
+        futures_util::stream::SplitSink<
+            tokio_tungstenite::WebSocketStream<
+                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            >,
+            WsMessage,
+        >,
+    >,
+>;
 
 pub fn spawn_webrtc_loop(session_id: String, state: AppState) {
     tokio::spawn(async move {
-        let mut last_sdp = String::new();
-        let offer_url = format!("https://mobimouse.pages.dev/api/signal?s={session_id}&role=offer");
-        let answer_url = format!("https://mobimouse.pages.dev/api/signal?s={session_id}&role=answer");
-
+        let mut disconnect_rx = state.disconnect_tx.subscribe();
         loop {
-            let url = offer_url.clone();
-            let polled = tokio::task::spawn_blocking(move || {
-                ureq::get(&url)
-                    .timeout(std::time::Duration::from_secs(3))
-                    .call()
-                    .ok()
-                    .and_then(|r| r.into_json::<serde_json::Value>().ok())
-            })
-            .await
-            .ok()
-            .flatten();
-
-            if let Some(val) = polled {
-                if let Some(sdp_str) = val.get("sdp").and_then(|v| v.as_str()) {
-                    if !sdp_str.is_empty() && sdp_str != last_sdp {
-                        last_sdp = sdp_str.to_string();
-                        if let Err(e) = accept_offer(sdp_str, &answer_url, state.clone()).await {
-                            eprintln!("[rtc] Offer failed: {e}");
-                        }
-                    }
-                }
+            let url = format!("{SIGNAL_BASE}?s={session_id}&role=host");
+            if let Err(e) = run_session(&url, &state, &mut disconnect_rx).await {
+                eprintln!("[signal] {e}");
             }
-
-            tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+            // Reconnect quickly. The laptop stays paired to the room while it
+            // runs, so the next QR scan connects almost instantly.
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(1200)) => {}
+                _ = disconnect_rx.recv() => {}
+            }
         }
     });
 }
 
+async fn send_json(sink: &Sink, value: Value) {
+    let mut s = sink.lock().await;
+    let _ = s.send(WsMessage::Text(value.to_string())).await;
+}
+
+async fn close_active(active: &Arc<Mutex<Option<Arc<RTCPeerConnection>>>>) {
+    if let Some(pc) = active.lock().await.take() {
+        let _ = pc.close().await;
+    }
+}
+
+async fn run_session(
+    url: &str,
+    state: &AppState,
+    disconnect_rx: &mut broadcast::Receiver<()>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let (ws, _) = connect_async(url).await?;
+    let (sink, mut stream) = ws.split();
+    let sink: Sink = Arc::new(Mutex::new(sink));
+    let active: Arc<Mutex<Option<Arc<RTCPeerConnection>>>> = Arc::new(Mutex::new(None));
+    // Candidates that arrive before the offer's remote description is applied.
+    let pending_remote: Arc<Mutex<Vec<RTCIceCandidateInit>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let mut heartbeat = tokio::time::interval(Duration::from_secs(20));
+    heartbeat.tick().await;
+
+    loop {
+        tokio::select! {
+            biased;
+
+            _ = disconnect_rx.recv() => {
+                close_active(&active).await;
+                let mut s = sink.lock().await;
+                let _ = s.send(WsMessage::Text(
+                    serde_json::json!({ "type": "bye" }).to_string(),
+                )).await;
+                return Ok(());
+            }
+
+            _ = heartbeat.tick() => {
+                let mut s = sink.lock().await;
+                if s.send(WsMessage::Text("{\"type\":\"ping\"}".to_string()))
+                    .await
+                    .is_err()
+                {
+                    close_active(&active).await;
+                    return Ok(());
+                }
+            }
+
+            incoming = stream.next() => {
+                let Some(Ok(msg)) = incoming else {
+                    close_active(&active).await;
+                    return Ok(());
+                };
+                let WsMessage::Text(txt) = msg else { continue };
+                let Ok(val) = serde_json::from_str::<Value>(&txt) else { continue };
+                match val.get("type").and_then(Value::as_str).unwrap_or("") {
+                    "room" => {
+                        if val.get("peer").map(Value::is_null).unwrap_or(true) {
+                            eprintln!("[signal] waiting for phone scan");
+                        } else {
+                            eprintln!("[signal] phone already in room");
+                        }
+                    }
+                    "peer-left" => {
+                        eprintln!("[signal] phone left");
+                        close_active(&active).await;
+                    }
+                    "bye" => {
+                        eprintln!("[signal] phone disconnected");
+                        close_active(&active).await;
+                    }
+                    "offer" => {
+                        if let Some(sdp) = val.get("sdp").and_then(Value::as_str) {
+                            close_active(&active).await;
+                            pending_remote.lock().await.clear();
+                            match accept_offer(
+                                sdp,
+                                state.clone(),
+                                &sink,
+                                &active,
+                                &pending_remote,
+                            ).await {
+                                Ok(()) => eprintln!("[signal] answer sent"),
+                                Err(e) => eprintln!("[signal] offer failed: {e}"),
+                            }
+                        }
+                    }
+                    "candidate" => {
+                        let c = val.get("candidate").cloned().unwrap_or(Value::Null);
+                        let init = RTCIceCandidateInit {
+                            candidate: c.get("candidate").and_then(Value::as_str).unwrap_or("").to_string(),
+                            sdp_mid: c.get("sdpMid").and_then(Value::as_str).map(str::to_string),
+                            sdp_mline_index: c.get("sdpMLineIndex").and_then(Value::as_u64).map(|n| n as u16),
+                            username_fragment: c.get("usernameFragment").and_then(Value::as_str).map(str::to_string),
+                        };
+                        if !init.candidate.is_empty() {
+                            let guard = active.lock().await;
+                            if let Some(pc) = guard.as_ref() {
+                                if pc.remote_description().await.is_none() {
+                                    pending_remote.lock().await.push(init);
+                                } else if let Err(e) = pc.add_ice_candidate(init).await {
+                                    eprintln!("[signal] candidate rejected: {e}");
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 async fn accept_offer(
-    sdp_json: &str,
-    answer_url: &str,
+    sdp: &str,
     state: AppState,
+    sink: &Sink,
+    active: &Arc<Mutex<Option<Arc<RTCPeerConnection>>>>,
+    pending_remote: &Arc<Mutex<Vec<RTCIceCandidateInit>>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let api = APIBuilder::new().build();
     let pc = Arc::new(
@@ -60,31 +191,62 @@ async fn accept_offer(
         .await?,
     );
 
-    // Keep PeerConnection alive until it disconnects/closes
-    let (done_tx, mut done_rx) = tokio::sync::oneshot::channel::<()>();
-    let done_tx = Arc::new(Mutex::new(Some(done_tx)));
-    let done_tx_state = done_tx.clone();
-    pc.on_peer_connection_state_change(Box::new(move |s: RTCPeerConnectionState| {
-        let done_tx_state = done_tx_state.clone();
-        Box::pin(async move {
-            if matches!(
-                s,
-                RTCPeerConnectionState::Failed
-                    | RTCPeerConnectionState::Disconnected
-                    | RTCPeerConnectionState::Closed
-            ) {
-                if let Some(tx) = done_tx_state.lock().await.take() {
-                    let _ = tx.send(());
-                }
-            }
-        })
-    }));
+    *active.lock().await = Some(pc.clone());
 
-    let pc_keeper = pc.clone();
-    tokio::spawn(async move {
-        let _keep = pc_keeper;
-        let _ = done_rx.await;
-    });
+    // Stream local ICE candidates to the phone as they are discovered.
+    {
+        let sink = sink.clone();
+        pc.on_ice_candidate(Box::new(move |c: Option<RTCIceCandidate>| {
+            let sink = sink.clone();
+            Box::pin(async move {
+                if let Some(c) = c {
+                    if let Ok(init) = c.to_json() {
+                        send_json(
+                            &sink,
+                            serde_json::json!({
+                                "type": "candidate",
+                                "candidate": {
+                                    "candidate": init.candidate,
+                                    "sdpMid": init.sdp_mid,
+                                    "sdpMLineIndex": init.sdp_mline_index,
+                                    "usernameFragment": init.username_fragment,
+                                }
+                            }),
+                        )
+                        .await;
+                    }
+                }
+            })
+        }));
+    }
+
+    // Forget the peer when the connection dies, so the next scan starts fresh.
+    {
+        let active = active.clone();
+        let pc_self = pc.clone();
+        pc.on_peer_connection_state_change(Box::new(move |s: RTCPeerConnectionState| {
+            let active = active.clone();
+            let pc_self = pc_self.clone();
+            Box::pin(async move {
+                if matches!(
+                    s,
+                    RTCPeerConnectionState::Failed
+                        | RTCPeerConnectionState::Disconnected
+                        | RTCPeerConnectionState::Closed
+                ) {
+                    eprintln!("[signal] peer {:?}", s);
+                    let mut guard = active.lock().await;
+                    if guard
+                        .as_ref()
+                        .map(|p| Arc::ptr_eq(p, &pc_self))
+                        .unwrap_or(false)
+                    {
+                        *guard = None;
+                    }
+                }
+            })
+        }));
+    }
 
     let pc_for_dc = pc.clone();
     pc.on_data_channel(Box::new(move |dc| {
@@ -145,8 +307,12 @@ async fn accept_offer(
                 Box::pin(async move {
                     let _keep = &_keep;
                     if *is_phone.lock().await {
-                        let count = state.connected_phones.fetch_sub(1, Ordering::SeqCst).saturating_sub(1);
-                        let status = serde_json::json!({ "type": "status", "connected_phones": count });
+                        let count = state
+                            .connected_phones
+                            .fetch_sub(1, Ordering::SeqCst)
+                            .saturating_sub(1);
+                        let status =
+                            serde_json::json!({ "type": "status", "connected_phones": count });
                         let _ = state.broadcast_tx.send(status.to_string());
                     }
                 })
@@ -154,24 +320,24 @@ async fn accept_offer(
         })
     }));
 
-    let offer = RTCSessionDescription::offer(sdp_json.to_string())?;
-    pc.set_remote_description(offer).await?;
+    pc.set_remote_description(RTCSessionDescription::offer(sdp.to_string())?)
+        .await?;
+
+    // Apply any phone candidates that raced ahead of the offer.
+    let early: Vec<RTCIceCandidateInit> = pending_remote.lock().await.drain(..).collect();
+    for candidate in early {
+        if let Err(e) = pc.add_ice_candidate(candidate).await {
+            eprintln!("[signal] early candidate rejected: {e}");
+        }
+    }
 
     let answer = pc.create_answer(None).await?;
-    let mut gather_complete = pc.gathering_complete_promise().await;
     pc.set_local_description(answer).await?;
-    let _ = gather_complete.recv().await;
 
-    if let Some(local_desc) = pc.local_description().await {
-        let payload = serde_json::json!({ "sdp": local_desc.sdp });
-        let url = answer_url.to_string();
-        let _ = tokio::task::spawn_blocking(move || {
-            let _ = ureq::post(&url)
-                .timeout(std::time::Duration::from_secs(4))
-                .send_json(payload);
-        })
-        .await;
+    if let Some(local) = pc.local_description().await {
+        send_json(sink, serde_json::json!({ "type": "answer", "sdp": local.sdp })).await;
     }
 
     Ok(())
 }
+

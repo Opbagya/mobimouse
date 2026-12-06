@@ -301,7 +301,7 @@
 
       <div class="connect-card hidden" id="phoneConnectCard">
         <h3>Connect to Laptop</h3>
-        <p>Open MobiMouse on your laptop, then scan its QR code.</p>
+        <p>Open MobiMouse on your laptop, press <strong>Connect</strong>, then scan the QR code.</p>
         <div class="scan-btn-wrap" id="scanWrap">
           <button type="button" class="btn btn-accent" id="qrScanBtn" style="white-space:nowrap;flex-shrink:0;">Scan QR</button>
           <button type="button" class="btn" id="backToHubBtn" style="white-space:nowrap;flex-shrink:0;">Setup Guide</button>
@@ -331,7 +331,7 @@
         <button type="button" id="qrCloseBtn" class="btn" style="padding:7px 14px;">Close</button>
       </div>
       <div class="qr-reticle"></div>
-      <div class="qr-tip">Point your camera at the QR code in your laptop terminal</div>
+      <div class="qr-tip">Point your camera at the QR code on your laptop screen</div>
     </div>
   </div>
 
@@ -489,6 +489,7 @@
     </div>
   </aside>
 
+  <script src="/jsQR.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

@@ -1,8 +1,9 @@
-const CACHE_NAME = 'mobimouse-pages-v16';
+const CACHE_NAME = 'mobimouse-pages-v17';
 const ASSETS = [
   '/',
   '/styles.css',
   '/app.js',
+  '/jsQR.js',
   '/desk-fusion.js',
   '/sound.js',
   '/manifest.webmanifest',
