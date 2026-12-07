@@ -89,18 +89,18 @@ EOF
   launchctl unload "$PLIST_AGENT" 2>/dev/null || true
   launchctl load "$PLIST_AGENT" 2>/dev/null || true
 
-  # Wait for the receiver, then show the Connect window.
+  # Wait for the receiver, then show the MobiMouse desktop homepage.
   i=0
   while [ "$i" -lt 40 ]; do
     if curl -fsS -m 1 "http://127.0.0.1:8787/api/info" >/dev/null 2>&1; then break; fi
     i=$((i + 1))
     sleep 0.25
   done
-  open "http://127.0.0.1:8787/connect" 2>/dev/null || true
+  open "http://127.0.0.1:8787/" 2>/dev/null || true
 
   echo ""
   echo "MobiMouse is installed and running."
-  echo "Open MobiMouse from Spotlight any time to show the QR code."
+  echo "Open MobiMouse from Spotlight any time, then click Connect Phone."
   echo "If macOS asks for Accessibility, allow it so the cursor can move."
 else
   if ! command -v cargo >/dev/null 2>&1; then

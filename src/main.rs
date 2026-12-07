@@ -52,6 +52,7 @@ pub struct AppState {
     pub connected_phones: Arc<AtomicUsize>,
     pub lan_ip: Option<IpAddr>,
     pub session_id: String,
+    pub pair_pin: String,
     pub disconnect_tx: broadcast::Sender<()>,
 }
 
@@ -91,7 +92,7 @@ struct TokenQuery {
 async fn main() {
     let no_open = std::env::args().any(|a| a == "--no-open");
 
-    // If MobiMouse is already running in the background, open its QR/status page instantly and exit
+    // If MobiMouse is already running in the background, open its homepage instantly and exit
     if std::net::TcpStream::connect_timeout(
         &SocketAddr::from(([127, 0, 0, 1], HTTP_PORT)),
         std::time::Duration::from_millis(150),
@@ -99,7 +100,7 @@ async fn main() {
     .is_ok()
     {
         if !no_open {
-            let _ = open::that(format!("http://127.0.0.1:{HTTP_PORT}/connect"));
+            let _ = open::that(format!("http://127.0.0.1:{HTTP_PORT}/"));
             // Keep process alive briefly so macOS LaunchServices finishes handoff without "not open anymore"
             std::thread::sleep(std::time::Duration::from_millis(1500));
         }
@@ -126,11 +127,15 @@ async fn main() {
     let (broadcast_tx, _) = broadcast::channel::<String>(64);
     let (disconnect_tx, _) = broadcast::channel::<()>(8);
     let connected_phones = Arc::new(AtomicUsize::new(0));
-    let session_id: String = {
+    let (session_id, pair_pin): (String, String) = {
         use rand::Rng;
         const CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
         let mut rng = rand::thread_rng();
-        (0..12).map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char).collect()
+        let sid: String = (0..12)
+            .map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char)
+            .collect();
+        let pin = format!("{:04}", rng.gen_range(1000..10000));
+        (sid, pin)
     };
 
     let _mdns = lan_ip.and_then(|ip| mdns::start_mdns(HTTP_PORT, ip));
@@ -142,6 +147,7 @@ async fn main() {
         connected_phones,
         lan_ip,
         session_id: session_id.clone(),
+        pair_pin: pair_pin.clone(),
         disconnect_tx,
     };
 
@@ -161,6 +167,7 @@ async fn main() {
         .route("/manifest.webmanifest", get(serve_manifest))
         .route("/icon.svg", get(serve_icon))
         .route("/api/info", get(api_info))
+        .route("/api/pin", get(api_pin))
         .route("/api/qr.svg", get(api_qr))
         .route("/api/disconnect", axum::routing::post(api_disconnect))
         .route("/api/access", axum::routing::post(api_access))
@@ -193,6 +200,7 @@ async fn main() {
     println!("  Phone (Web App)   : {pages_qr_url}");
     println!("  Phone (Local)     : {http_url}");
     println!("  Phone (HTTPS/IMU) : {https_url}");
+    println!("  Desktop Passcode  : {pair_pin}");
     println!();
     println!("  Scan on your phone (same Wi-Fi or Phone Hotspot):");
     if let Err(e) = qr2term::print_qr(&pages_qr_url) {
@@ -239,7 +247,7 @@ async fn main() {
     });
 
     if !no_open {
-        let dash = format!("http://127.0.0.1:{HTTP_PORT}/connect");
+        let dash = format!("http://127.0.0.1:{HTTP_PORT}/");
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(350));
             let _ = open::that(dash);
@@ -255,7 +263,7 @@ async fn main() {
         Err(e) => {
             eprintln!("[server] cannot listen on {http_addr}: {e}");
             if !no_open {
-                let _ = open::that(format!("http://127.0.0.1:{HTTP_PORT}/connect"));
+                let _ = open::that(format!("http://127.0.0.1:{HTTP_PORT}/"));
             }
             return;
         }
@@ -265,119 +273,47 @@ async fn main() {
     }
 }
 
-async fn serve_index() -> Html<&'static str> {
-    Html(INDEX_HTML)
+fn is_loopback_host(headers: &axum::http::HeaderMap) -> bool {
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    host.starts_with("127.0.0.1") || host.starts_with("localhost")
 }
 
-async fn serve_connect(State(state): State<AppState>) -> Html<String> {
-    Html(CONNECT_HTML.replace("__TOKEN__", &state.session_id))
+async fn serve_index(
+    headers: axum::http::HeaderMap,
+    State(state): State<AppState>,
+) -> Response {
+    // Only the local computer opening 127.0.0.1 / localhost receives the
+    // session token so it can display the full homepage + Connect QR/Passcode
+    // modal. Devices on the Wi-Fi never receive the token from this HTML.
+    let body = if is_loopback_host(&headers) {
+        let inject = format!(
+            "<script>window.__LOCAL_TOKEN__={};</script></head>",
+            serde_json::to_string(&state.session_id).unwrap_or_else(|_| "\"\"".to_string())
+        );
+        INDEX_HTML.replace("</head>", &inject)
+    } else {
+        INDEX_HTML.to_string()
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
-const CONNECT_HTML: &str = r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MobiMouse — Connect Phone</title>
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<style>
-  body{margin:0;min-height:100vh;background:#111315;color:#F5F5F2;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;display:grid;place-items:center;padding:24px}
-  .card{width:100%;max-width:380px;background:#181B1F;border:1px solid #2A2F38;border-radius:20px;padding:24px;text-align:center}
-  .head{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:8px}
-  h1{margin:0;font-size:20px;font-weight:600}
-  p{margin:0 0 18px;font-size:13px;color:#939AA6}
-  .qr{background:#F5F5F2;border-radius:14px;padding:14px;display:inline-block;margin-bottom:14px}
-  .qr img{width:200px;height:200px;display:block}
-  .pill{display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:#111315;border:1px solid #2A2F38;font-size:12px;font-weight:500}
-  .dot{width:8px;height:8px;border-radius:50%;background:#F5A623}
-  .dot.live{background:#2FD07A}
-  .ip{margin-top:12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#939AA6}
-  .main-btn{width:100%;padding:14px 18px;border-radius:14px;border:0;background:#FF5A1F;color:#fff;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit}
-  .main-btn:hover{background:#F04E15}
-</style>
-</head>
-<body>
-  <div class="card">
-    <div class="head"><img src="/icon.svg" width="28" height="28"><h1>MobiMouse</h1></div>
-    <p id="intro">Turn your phone into a wireless mouse for this laptop.</p>
-    <button id="connectBtn" class="main-btn" type="button">Connect Phone</button>
-
-    <div id="pairing" style="display:none">
-      <p style="margin:14px 0 12px;font-size:13px;color:#939AA6;">Scan this QR code with your phone camera, or tap <strong>Scan QR</strong> inside the MobiMouse app.</p>
-      <div class="qr"><img src="/api/qr.svg?s=__TOKEN__" alt="QR Code"></div>
-      <div><span class="pill"><span class="dot" id="dot"></span><span id="status">Waiting for phone...</span></span></div>
-      <div id="connectedBanner" style="display:none;margin-top:14px;padding:10px 14px;border-radius:12px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-size:13px;font-weight:600;">Phone Connected — You can minimize this window</div>
-      <button id="disconnectBtn" type="button" style="display:none;margin-top:12px;width:100%;padding:10px 14px;border-radius:12px;background:transparent;border:1px solid #FF5A5F;color:#FF5A5F;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;">Disconnect Phone</button>
-    </div>
-
-    <div class="ip" id="ip"></div>
-    <button id="testBtn" type="button" style="margin-top:12px;width:100%;padding:10px 14px;border-radius:12px;background:transparent;border:1px solid #2A2F38;color:#C7CCD4;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;">Test cursor</button>
-    <div id="testMsg" style="margin-top:8px;font-size:11px;color:#6B7280;line-height:1.4;"></div>
-    <div id="permBanner" style="display:none;margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(255,90,31,0.12);border:1px solid #FF5A1F;text-align:left;">
-      <div style="font-size:13px;font-weight:700;color:#FF8A5C;margin-bottom:4px;">One more step: allow cursor control</div>
-      <div style="font-size:12px;color:#C7CCD4;line-height:1.45;margin-bottom:10px;">macOS blocks apps from moving the pointer until you allow them. Turn on <strong>MobiMouse</strong> under System Settings → Privacy &amp; Security → Accessibility. This is only used to move your cursor locally.</div>
-      <button id="permBtn" type="button" style="width:100%;padding:10px 14px;border-radius:10px;border:0;background:#FF5A1F;color:#fff;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;">Open Accessibility Settings</button>
-    </div>
-    <div style="margin-top:10px;font-size:11px;color:#6B7280;line-height:1.45;">If macOS asks whether to allow incoming connections, click <strong>Allow</strong>.</div>
-  </div>
-  <script>
-    const pairing=document.getElementById('pairing'),connectBtn=document.getElementById('connectBtn'),intro=document.getElementById('intro');
-    const permBanner=document.getElementById('permBanner');
-    let permPoll=null;
-    function setPerm(ok){
-      permBanner.style.display = ok ? 'none' : 'block';
-      if(ok && permPoll){clearInterval(permPoll);permPoll=null;}
-    }
-    function showPairing(){
-      connectBtn.style.display='none';intro.style.display='none';pairing.style.display='block';
-    }
-    function setConn(n){
-      const d=document.getElementById('dot'),s=document.getElementById('status'),b=document.getElementById('connectedBanner'),x=document.getElementById('disconnectBtn');
-      if(n>0){showPairing();d.classList.add('live');s.textContent=n+' Phone Connected';b.style.display='block';x.style.display='block';}
-      else{d.classList.remove('live');s.textContent='Waiting for phone...';b.style.display='none';x.style.display='none';}
-    }
-    connectBtn.addEventListener('click',()=>{showPairing();document.getElementById('status').textContent='Waiting for phone...';});
-    document.getElementById('disconnectBtn').addEventListener('click',()=>{
-      fetch('/api/disconnect?s=__TOKEN__',{method:'POST'}).catch(()=>{});
-      setConn(0);
-    });
-    fetch('/api/info').then(r=>r.json()).then(d=>{
-      document.getElementById('ip').textContent = 'Laptop IP: ' + d.lan_ip;
-      setConn(d.connected_phones);
-      setPerm(d.accessibility_ok !== false);
-    }).catch(()=>{});
-    document.getElementById('testBtn').addEventListener('click',async ()=>{
-      const m=document.getElementById('testMsg');
-      m.textContent='Moving the cursor…';
-      try{
-        const r=await fetch('/api/selftest?s=__TOKEN__',{method:'POST'});
-        const d=await r.json();
-        setPerm(d.accessibility_ok !== false);
-        if(d.restarting){
-          m.textContent='macOS has the permission but this copy started before you allowed it. Restarting MobiMouse — this page will reconnect.';
-          setTimeout(()=>location.reload(),2500);
-        }else if(d.accessibility_ok){
-          m.textContent='Sent a test move — the cursor should have jumped to the right.';
-        }else{
-          m.textContent='macOS is still blocking cursor control. Turn MobiMouse on in System Settings → Privacy & Security → Accessibility.';
-        }
-      }catch{m.textContent='Could not reach the receiver.';}
-    });
-    document.getElementById('permBtn').addEventListener('click',()=>{
-      fetch('/api/access?s=__TOKEN__',{method:'POST'}).catch(()=>{});
-      if(!permPoll){
-        let tries=0;
-        permPoll=setInterval(()=>{
-          tries++;
-          fetch('/api/info').then(r=>r.json()).then(d=>setPerm(d.accessibility_ok !== false)).catch(()=>{});
-          if(tries>20){clearInterval(permPoll);permPoll=null;}
-        },2000);
-      }
-    });
-    const ws=new WebSocket('ws://'+location.host+'/ws?s=__TOKEN__');
-    ws.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.connected_phones!==undefined)setConn(m.connected_phones);}catch{}};
-  </script>
-</body>
-</html>"#;
+async fn serve_connect(
+    headers: axum::http::HeaderMap,
+    State(state): State<AppState>,
+) -> Response {
+    serve_index(headers, State(state)).await
+}
 
 async fn serve_trust() -> Html<&'static str> {
     Html("<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><style>body{background:#111315;color:#F5F5F2;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}a{color:#FF5A1F;font-weight:600}</style></head><body><div><h2>Laptop Trusted</h2><p>You can close this tab and return to MobiMouse.</p></div></body></html>")
@@ -511,6 +447,13 @@ async fn api_access(
     Json(serde_json::json!({ "ok": true, "accessibility_ok": granted })).into_response()
 }
 
+async fn api_pin(State(state): State<AppState>, Query(q): Query<TokenQuery>) -> Response {
+    if !token_ok(&state, q.s.as_deref()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    Json(serde_json::json!({ "pin": state.pair_pin })).into_response()
+}
+
 async fn api_disconnect(
     State(state): State<AppState>,
     Query(q): Query<TokenQuery>,
@@ -583,22 +526,32 @@ fn ws_origin_allowed(origin: Option<&str>, host: &str) -> bool {
     authority == host
 }
 
+#[derive(Default)]
+pub(crate) struct PeerState {
+    pub authed: bool,
+    pub is_phone: bool,
+    pub failed_attempts: u8,
+}
+
+pub(crate) struct TextOutcome {
+    pub replies: Vec<String>,
+    pub disconnect: bool,
+}
+
 async fn handle_socket(mut socket: WebSocket, state: AppState) {
     let mut rx = state.broadcast_tx.subscribe();
-    let mut is_phone = false;
+    let mut peer = PeerState::default();
 
-    // Send initial settings immediately (drop RwLockReadGuard before .await)
-    let init_msg = state.settings.read().ok().map(|s| {
-        serde_json::json!({
-            "type": "settings",
-            "settings": *s,
-            "connected_phones": state.connected_phones.load(Ordering::Relaxed),
-        })
-        .to_string()
-    });
-    if let Some(msg) = init_msg {
-        let _ = socket.send(Message::Text(msg.into())).await;
-    }
+    // Prompt phone clients for the desktop passcode, while also letting the
+    // local dashboard know how many phones are currently connected.
+    let status_msg = serde_json::json!({
+        "type": "status",
+        "connected_phones": state.connected_phones.load(Ordering::Relaxed),
+    })
+    .to_string();
+    let _ = socket.send(Message::Text(status_msg.into())).await;
+    let auth_prompt = serde_json::json!({ "type": "auth_required", "pin_length": 4 }).to_string();
+    let _ = socket.send(Message::Text(auth_prompt.into())).await;
 
     loop {
         tokio::select! {
@@ -606,11 +559,17 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Binary(bin))) => {
-                        handle_binary(&bin, &state.mouse_tx);
+                        if peer.authed {
+                            handle_binary(&bin, &state.mouse_tx);
+                        }
                     }
                     Some(Ok(Message::Text(txt))) => {
-                        if let Some(reply) = handle_text(&txt, &state, &mut is_phone) {
+                        let outcome = handle_peer_text(&txt, &state, &mut peer);
+                        for reply in outcome.replies {
                             let _ = socket.send(Message::Text(reply.into())).await;
+                        }
+                        if outcome.disconnect {
+                            break;
                         }
                     }
                     Some(Ok(Message::Close(_))) | None => break,
@@ -627,7 +586,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
         }
     }
 
-    if is_phone {
+    if peer.is_phone {
         let count = state.connected_phones.fetch_sub(1, Ordering::SeqCst).saturating_sub(1);
         let status = serde_json::json!({ "type": "status", "connected_phones": count });
         let _ = state.broadcast_tx.send(status.to_string());
@@ -680,51 +639,106 @@ pub(crate) fn handle_binary(bin: &[u8], mouse_tx: &Sender<MouseCommand>) {
     }
 }
 
-pub(crate) fn handle_text(txt: &str, state: &AppState, is_phone: &mut bool) -> Option<String> {
-    let val: serde_json::Value = serde_json::from_str(txt).ok()?;
-    let msg_type = val.get("type")?.as_str()?;
+pub(crate) fn handle_peer_text(txt: &str, state: &AppState, peer: &mut PeerState) -> TextOutcome {
+    let mut replies = Vec::new();
+    let mut disconnect = false;
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(txt) else {
+        return TextOutcome { replies, disconnect };
+    };
+    let Some(msg_type) = val.get("type").and_then(|v| v.as_str()) else {
+        return TextOutcome { replies, disconnect };
+    };
 
     match msg_type {
+        "auth" => {
+            let pin = val.get("pin").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if pin == state.pair_pin {
+                peer.authed = true;
+                peer.failed_attempts = 0;
+                if !peer.is_phone {
+                    peer.is_phone = true;
+                    let count = state.connected_phones.fetch_add(1, Ordering::SeqCst) + 1;
+                    let status = serde_json::json!({ "type": "status", "connected_phones": count });
+                    let _ = state.broadcast_tx.send(status.to_string());
+                }
+                replies.push(serde_json::json!({ "type": "auth_ok" }).to_string());
+                if let Ok(s) = state.settings.read() {
+                    replies.push(
+                        serde_json::json!({
+                            "type": "settings",
+                            "settings": *s,
+                            "connected_phones": state.connected_phones.load(Ordering::Relaxed),
+                        })
+                        .to_string(),
+                    );
+                }
+            } else {
+                peer.failed_attempts = peer.failed_attempts.saturating_add(1);
+                let locked = peer.failed_attempts >= 5;
+                let left = 5u8.saturating_sub(peer.failed_attempts);
+                replies.push(
+                    serde_json::json!({
+                        "type": "auth_fail",
+                        "locked": locked,
+                        "attempts_left": left,
+                    })
+                    .to_string(),
+                );
+                if locked {
+                    disconnect = true;
+                }
+            }
+        }
         "hello" => {
-            if val.get("role").and_then(|r| r.as_str()) == Some("phone") && !*is_phone {
-                *is_phone = true;
+            if peer.authed
+                && val.get("role").and_then(|r| r.as_str()) == Some("phone")
+                && !peer.is_phone
+            {
+                peer.is_phone = true;
                 let count = state.connected_phones.fetch_add(1, Ordering::SeqCst) + 1;
                 let status = serde_json::json!({ "type": "status", "connected_phones": count });
                 let _ = state.broadcast_tx.send(status.to_string());
             }
-            None
         }
         "ping" => {
             let t = val.get("t").cloned().unwrap_or(serde_json::json!(0));
-            Some(serde_json::json!({ "type": "pong", "t": t }).to_string())
+            replies.push(serde_json::json!({ "type": "pong", "t": t }).to_string());
         }
         "get_settings" => {
-            let s = state.settings.read().ok()?;
-            Some(
-                serde_json::json!({
-                    "type": "settings",
-                    "settings": *s,
-                    "connected_phones": state.connected_phones.load(Ordering::Relaxed),
-                })
-                .to_string(),
-            )
+            if peer.authed {
+                if let Ok(s) = state.settings.read() {
+                    replies.push(
+                        serde_json::json!({
+                            "type": "settings",
+                            "settings": *s,
+                            "connected_phones": state.connected_phones.load(Ordering::Relaxed),
+                        })
+                        .to_string(),
+                    );
+                }
+            }
         }
         "update_settings" => {
-            let patch = val.get("settings")?;
-            let new_settings: AppSettings = serde_json::from_value(patch.clone()).ok()?;
-            if let Ok(mut guard) = state.settings.write() {
-                *guard = new_settings.clone();
-                save_settings(&guard);
+            if peer.authed {
+                if let Some(patch) = val.get("settings") {
+                    if let Ok(new_settings) = serde_json::from_value::<AppSettings>(patch.clone()) {
+                        if let Ok(mut guard) = state.settings.write() {
+                            *guard = new_settings.clone();
+                            save_settings(&guard);
+                        }
+                        let out = serde_json::json!({
+                            "type": "settings",
+                            "settings": new_settings,
+                            "connected_phones": state.connected_phones.load(Ordering::Relaxed),
+                        })
+                        .to_string();
+                        let _ = state.broadcast_tx.send(out);
+                    }
+                }
             }
-            let out = serde_json::json!({
-                "type": "settings",
-                "settings": new_settings,
-                "connected_phones": state.connected_phones.load(Ordering::Relaxed),
-            })
-            .to_string();
-            let _ = state.broadcast_tx.send(out);
-            None
         }
-        _ => None,
+        _ => {}
     }
+
+    TextOutcome { replies, disconnect }
 }

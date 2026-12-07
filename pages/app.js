@@ -33,8 +33,8 @@ let settings = {
   settings_hold_guard: true,
   haptics_enabled: true,
   desk_sensitivity: 16000,
-  desk_threshold_acc: 0.14,
-  desk_threshold_rot: 0.06,
+  desk_threshold_acc: 0.18,
+  desk_threshold_rot: 0.07,
   invert_x: false,
   invert_y: false,
 };
@@ -68,6 +68,11 @@ const statusText = document.getElementById('statusText');
 const latencyText = document.getElementById('latencyText');
 const modeBadge = document.getElementById('modeBadge');
 const phoneConnectCard = document.getElementById('phoneConnectCard');
+const pinCard = document.getElementById('pinCard');
+const pinInput = document.getElementById('pinInput');
+const pinError = document.getElementById('pinError');
+const pinSubmitBtn = document.getElementById('pinSubmitBtn');
+const pinCancelBtn = document.getElementById('pinCancelBtn');
 const phoneHostInput = document.getElementById('phoneHostInput');
 const phoneConnectBtn = document.getElementById('phoneConnectBtn');
 const disconnectBtn = document.getElementById('disconnectBtn');
@@ -213,25 +218,143 @@ document.querySelectorAll('[data-os]').forEach((btn) => {
   });
 });
 
+const BROWSER_COMPAT_HTML = `
+  <div class="browser-note">
+    <strong>Works best on Chrome &amp; Safari:</strong> Use <strong>Chrome</strong> (Android) or <strong>Safari</strong> (iPhone). Privacy browsers like <strong>Brave</strong> turn off phone motion sensors by default, so sliding your phone on a table won't move the cursor there (Trackpad mode still works).
+  </div>
+`;
+
 async function openDesktopQrModal() {
   desktopQrModal.classList.remove('hidden');
-  desktopQrBody.innerHTML = '<p style="font-size:13px;color:var(--text-muted);margin:8px 0;">Looking for MobiMouse on this laptop...</p>';
+  desktopQrBody.innerHTML = '<p style="font-size:13px;color:var(--text-muted);margin:8px 0;">Looking for MobiMouse on this computer...</p>';
+
+  const localToken = typeof window.__LOCAL_TOKEN__ === 'string' ? window.__LOCAL_TOKEN__ : '';
+  if (localToken) {
+    try {
+      const [infoRes, pinRes] = await Promise.all([
+        fetch('/api/info', { cache: 'no-store' }),
+        fetch(`/api/pin?s=${encodeURIComponent(localToken)}`, { cache: 'no-store' }),
+      ]);
+      if (!infoRes.ok || !pinRes.ok) throw new Error();
+      const info = await infoRes.json();
+      const pinData = await pinRes.json();
+      const live = info.connected_phones > 0;
+      const isMac = info.os === 'macos';
+      const permOk = info.accessibility_ok !== false;
+
+      desktopQrBody.innerHTML = `
+        <p style="font-size:13px;color:var(--text-muted);margin:4px 0 12px;line-height:1.45;">
+          Open <strong>mobimouse.pages.dev</strong> on your phone, tap <strong>Scan QR</strong>, then type this passcode.
+        </p>
+        <div style="background:#F5F5F2;border-radius:14px;padding:12px;display:inline-block;">
+          <img src="/api/qr.svg?s=${encodeURIComponent(localToken)}" width="176" height="176" style="display:block;" alt="QR Code" />
+        </div>
+        <div>
+          <div class="desktop-pin-box">
+            <div class="desktop-pin-label">Desktop Passcode</div>
+            <div class="desktop-pin-code" id="modalPinCode">${pinData.pin || '----'}</div>
+          </div>
+          <p style="font-size:11px;color:var(--text-muted);margin:6px 0 10px;">Only shown on this screen so nobody else can control your laptop.</p>
+        </div>
+        <div id="modalConnBanner" style="margin-top:4px;padding:9px 12px;border-radius:10px;${live
+          ? 'background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-weight:600;'
+          : 'background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-muted);'}font-size:12px;">${live
+          ? `${info.connected_phones} Phone Connected`
+          : 'Waiting for phone scan...'}</div>
+        <button type="button" class="btn ${live ? '' : 'hidden'}" id="modalDisconnectBtn" style="width:100%;margin-top:10px;border-color:var(--err);color:var(--err);">Disconnect Phone</button>
+        ${isMac ? `
+          <div id="modalPermBanner" class="${permOk ? 'hidden' : ''}" style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(255,90,31,0.10);border:1px solid #FF5A1F;text-align:left;">
+            <div style="font-size:12px;font-weight:700;color:#FF8A5C;margin-bottom:4px;">Allow cursor control on macOS</div>
+            <div style="font-size:11px;color:#C7CCD4;line-height:1.45;margin-bottom:8px;">Turn on <strong>MobiMouse</strong> under System Settings → Privacy &amp; Security → Accessibility so your phone can move the pointer.</div>
+            <button type="button" class="btn btn-accent" id="modalPermBtn" style="width:100%;padding:8px 12px;font-size:12px;">Open Accessibility Settings</button>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;">
+            <button type="button" class="btn" id="modalTestCursorBtn" style="padding:7px 14px;font-size:12px;">Test Cursor</button>
+            <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">IP: ${info.lan_ip}</span>
+          </div>
+          <div id="modalTestMsg" style="margin-top:6px;font-size:11px;color:var(--text-muted);"></div>
+        ` : `<div style="margin-top:10px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">Laptop IP: ${info.lan_ip}</div>`}
+        ${BROWSER_COMPAT_HTML}
+      `;
+
+      const modalDisc = document.getElementById('modalDisconnectBtn');
+      modalDisc.addEventListener('click', () => {
+        fetch(`/api/disconnect?s=${encodeURIComponent(localToken)}`, { method: 'POST' }).catch(() => {});
+      });
+
+      const modalPermBtn = document.getElementById('modalPermBtn');
+      if (modalPermBtn) {
+        modalPermBtn.addEventListener('click', () => {
+          fetch(`/api/access?s=${encodeURIComponent(localToken)}`, { method: 'POST' }).catch(() => {});
+        });
+      }
+
+      const modalTestBtn = document.getElementById('modalTestCursorBtn');
+      if (modalTestBtn) {
+        modalTestBtn.addEventListener('click', async () => {
+          const msg = document.getElementById('modalTestMsg');
+          msg.textContent = 'Testing cursor move...';
+          try {
+            const r = await fetch(`/api/selftest?s=${encodeURIComponent(localToken)}`, { method: 'POST' });
+            const d = await r.json();
+            const pb = document.getElementById('modalPermBanner');
+            if (pb) pb.classList.toggle('hidden', d.accessibility_ok !== false);
+            if (d.restarting) {
+              msg.textContent = 'Permission detected — refreshing MobiMouse cleanly...';
+              setTimeout(() => location.reload(), 2500);
+            } else if (d.accessibility_ok) {
+              msg.textContent = 'Sent a small cursor jump to the right.';
+            } else {
+              msg.textContent = 'Still waiting for Accessibility toggle in System Settings.';
+            }
+          } catch {
+            msg.textContent = 'Could not reach local receiver.';
+          }
+        });
+      }
+
+      const pollModal = setInterval(async () => {
+        if (desktopQrModal.classList.contains('hidden')) { clearInterval(pollModal); return; }
+        try {
+          const r = await fetch('/api/info', { cache: 'no-store' });
+          const d = await r.json();
+          const b = document.getElementById('modalConnBanner');
+          const discBtn = document.getElementById('modalDisconnectBtn');
+          const pb = document.getElementById('modalPermBanner');
+          if (!b) { clearInterval(pollModal); return; }
+          if (pb) pb.classList.toggle('hidden', d.accessibility_ok !== false);
+          if (d.connected_phones > 0) {
+            b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-weight:600;font-size:12px;';
+            b.textContent = `${d.connected_phones} Phone Connected — you can minimize this window`;
+            if (discBtn) discBtn.classList.remove('hidden');
+          } else {
+            b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-muted);font-size:12px;';
+            b.textContent = 'Waiting for phone scan...';
+            if (discBtn) discBtn.classList.add('hidden');
+          }
+        } catch {}
+      }, 1400);
+      return;
+    } catch {}
+  }
+
   try {
     const res = await fetch('http://127.0.0.1:8787/api/info', { mode: 'cors' });
     if (!res.ok) throw new Error();
     const info = await res.json();
     const live = info.connected_phones > 0;
     desktopQrBody.innerHTML = `
-      <p style="font-size:13px;color:var(--text-muted);margin:8px 0 12px;line-height:1.5;">The QR code is in the <strong>MobiMouse</strong> window on this laptop. Press <strong>Connect Phone</strong> there, then scan the code with your phone.</p>
+      <p style="font-size:13px;color:var(--text-muted);margin:6px 0 12px;line-height:1.5;">Your QR code and 4-digit desktop passcode are inside the <strong>MobiMouse</strong> app window on this computer.</p>
       <div id="modalConnBanner" style="margin-top:4px;padding:9px 12px;border-radius:10px;${live
         ? 'background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-weight:600;'
         : 'background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-muted);'}font-size:12px;">${live
         ? 'Phone Connected — you can close this window'
         : 'Waiting for phone scan...'}</div>
-      <button type="button" class="btn btn-accent" id="openLocalBtn" style="width:100%;margin-top:12px;">Open MobiMouse Window</button>
+      <button type="button" class="btn btn-accent" id="openLocalBtn" style="width:100%;margin-top:12px;">Open MobiMouse QR &amp; Passcode</button>
+      ${BROWSER_COMPAT_HTML}
     `;
     document.getElementById('openLocalBtn').addEventListener('click', () => {
-      window.open('http://127.0.0.1:8787/connect', '_blank', 'noopener');
+      window.open('http://127.0.0.1:8787/#connect', '_blank', 'noopener');
     });
     const pollModal = setInterval(async () => {
       if (desktopQrModal.classList.contains('hidden')) { clearInterval(pollModal); return; }
@@ -251,16 +374,21 @@ async function openDesktopQrModal() {
     }, 1500);
   } catch {
     desktopQrBody.innerHTML = `
-      <p style="font-size:13px;color:var(--text-muted);margin:8px 0 14px;line-height:1.5;">The QR code is shown in the <strong>MobiMouse</strong> window on this laptop. If you closed it, open it again.</p>
-      <button type="button" class="btn btn-accent" id="openLocalBtn" style="width:100%;">Open MobiMouse Window</button>
+      <p style="font-size:13px;color:var(--text-muted);margin:6px 0 12px;line-height:1.5;">Open the <strong>MobiMouse</strong> app on your computer (from Spotlight or Start Menu) and click <strong>Connect Phone</strong> to see your QR code and passcode.</p>
+      <button type="button" class="btn btn-accent" id="openLocalBtn" style="width:100%;">Open MobiMouse App</button>
+      ${BROWSER_COMPAT_HTML}
     `;
     const openLocalBtn = document.getElementById('openLocalBtn');
     if (openLocalBtn) {
       openLocalBtn.addEventListener('click', () => {
-        window.open('http://127.0.0.1:8787/connect', '_blank', 'noopener');
+        window.open('http://127.0.0.1:8787/#connect', '_blank', 'noopener');
       });
     }
   }
+}
+
+if (!isMobile && (location.pathname === '/connect' || location.hash === '#connect')) {
+  openDesktopQrModal();
 }
 
 desktopQrBtn.addEventListener('click', openDesktopQrModal);
@@ -358,6 +486,18 @@ let manualDisconnect = false;
 let reconnectAttempts = 0;
 let wasLive = false;
 let signalHeartbeat = null;
+let authUnlocked = false;
+let pendingPin = '';
+
+function getSavedPin(sid) {
+  try { return sid ? (sessionStorage.getItem('mm_pin_' + sid) || '') : ''; } catch { return ''; }
+}
+function saveVerifiedPin(sid, pin) {
+  try { if (sid && pin) sessionStorage.setItem('mm_pin_' + sid, pin); } catch {}
+}
+function clearVerifiedPin(sid) {
+  try { if (sid) sessionStorage.removeItem('mm_pin_' + sid); } catch {}
+}
 
 const SIGNAL_WS = 'wss://mobimouse-signal.onkars.workers.dev/ws';
 
@@ -426,7 +566,58 @@ function sendVolume(dir) {
 function handleIncomingText(txt) {
   try {
     const msg = JSON.parse(txt);
-    if (msg.type === 'settings' && msg.settings) {
+    if (msg.type === 'auth_required') {
+      authUnlocked = false;
+      const saved = getSavedPin(sessionToken);
+      if (saved && saved.length === 4) {
+        pendingPin = saved;
+        sendControl({ type: 'auth', pin: saved });
+        return;
+      }
+      phoneConnectCard.classList.add('hidden');
+      pinCard.classList.remove('hidden');
+      pinError.classList.add('hidden');
+      pinError.textContent = '';
+      pinInput.value = '';
+      setStatus('linking', 'Passcode', '--ms');
+      setTimeout(() => { try { pinInput.focus(); } catch {} }, 80);
+    } else if (msg.type === 'auth_ok') {
+      authUnlocked = true;
+      if (pendingPin) saveVerifiedPin(sessionToken, pendingPin);
+      pendingPin = '';
+      pinCard.classList.add('hidden');
+      phoneConnectCard.classList.add('hidden');
+      pinError.classList.add('hidden');
+      disconnectBtn.classList.remove('hidden');
+      setStatus('live', 'Live', '--ms');
+      sendControl({ type: 'get_settings' });
+      if (settings.tracking_mode === 'desk') enableDeskSensors();
+    } else if (msg.type === 'auth_fail') {
+      authUnlocked = false;
+      pendingPin = '';
+      clearVerifiedPin(sessionToken);
+      if (msg.locked) {
+        manualDisconnect = true;
+        closeAllTransports();
+        localStorage.removeItem('mobimouse_session');
+        sessionToken = '';
+        pinCard.classList.add('hidden');
+        markOffline('Too many wrong passcodes. Check your computer screen and scan the QR again.');
+      } else {
+        pinCard.classList.remove('hidden');
+        pinError.textContent = `Wrong passcode${msg.attempts_left !== undefined ? ` (${msg.attempts_left} tries left)` : ''}. Check your computer screen.`;
+        pinError.classList.remove('hidden');
+        pinInput.value = '';
+        try { pinInput.focus(); } catch {}
+      }
+    } else if (msg.type === 'settings' && msg.settings) {
+      if (!authUnlocked) {
+        authUnlocked = true;
+        pinCard.classList.add('hidden');
+        phoneConnectCard.classList.add('hidden');
+        disconnectBtn.classList.remove('hidden');
+        setStatus('live', 'Live', '--ms');
+      }
       settings = { ...settings, ...msg.settings };
       applySettingsToUI();
     } else if (msg.type === 'pong') {
@@ -434,6 +625,43 @@ function handleIncomingText(txt) {
       latencyText.textContent = `${rtt}ms`;
     }
   } catch {}
+}
+
+function submitPinCode() {
+  const clean = (pinInput.value || '').replace(/\D/g, '').slice(0, 4);
+  pinInput.value = clean;
+  if (clean.length < 4) {
+    pinError.textContent = 'Enter all 4 digits shown on your computer screen.';
+    pinError.classList.remove('hidden');
+    return;
+  }
+  pinError.classList.add('hidden');
+  pendingPin = clean;
+  sendControl({ type: 'auth', pin: clean });
+}
+
+if (pinSubmitBtn) pinSubmitBtn.addEventListener('click', submitPinCode);
+if (pinInput) {
+  pinInput.addEventListener('input', () => {
+    pinInput.value = pinInput.value.replace(/\D/g, '').slice(0, 4);
+    if (pinInput.value.length === 4) submitPinCode();
+  });
+  pinInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitPinCode();
+  });
+}
+if (pinCancelBtn) {
+  pinCancelBtn.addEventListener('click', () => {
+    manualDisconnect = true;
+    authUnlocked = false;
+    pendingPin = '';
+    clearVerifiedPin(sessionToken);
+    closeAllTransports();
+    localStorage.removeItem('mobimouse_session');
+    sessionToken = '';
+    pinCard.classList.add('hidden');
+    markOffline('Cancelled. Scan the QR code on your computer to connect.');
+  });
 }
 
 function setStatus(state, text, latency) {
@@ -444,8 +672,10 @@ function setStatus(state, text, latency) {
 
 function markOffline(hint) {
   clearTimeout(connectTimer);
+  authUnlocked = false;
   setStatus('offline', 'Offline', '--ms');
   disconnectBtn.classList.add('hidden');
+  pinCard.classList.add('hidden');
   phoneConnectCard.classList.remove('hidden');
   if (hint) showConnectHint(hint);
 }
@@ -561,12 +791,10 @@ function connectWebRTC(sid) {
       manualDisconnect = false;
       reconnectAttempts = 0;
       wasLive = true;
-      setStatus('live', 'Live', '--ms');
+      authUnlocked = false;
+      setStatus('linking', 'Passcode', '--ms');
       phoneConnectCard.classList.add('hidden');
-      disconnectBtn.classList.remove('hidden');
       sendControl({ type: 'hello', role: 'phone' });
-      sendControl({ type: 'get_settings' });
-      if (settings.tracking_mode === 'desk') enableDeskSensors();
     };
 
     dc.onmessage = (ev) => {
@@ -749,12 +977,10 @@ function connectToHost(host) {
   ws.binaryType = 'arraybuffer';
 
   ws.onopen = () => {
-    setStatus('live', 'Live', '--ms');
+    authUnlocked = false;
+    setStatus('linking', 'Passcode', '--ms');
     phoneConnectCard.classList.add('hidden');
-    disconnectBtn.classList.remove('hidden');
     sendControl({ type: 'hello', role: 'phone' });
-    sendControl({ type: 'get_settings' });
-    if (settings.tracking_mode === 'desk') enableDeskSensors();
   };
 
   ws.onmessage = (ev) => {
@@ -794,13 +1020,17 @@ disconnectBtn.addEventListener('click', () => {
   manualDisconnect = true;
   reconnectAttempts = 0;
   wasLive = false;
+  authUnlocked = false;
+  pendingPin = '';
+  clearVerifiedPin(sessionToken);
   closeAllTransports();
   localStorage.removeItem('mobimouse_session');
   sessionToken = '';
   setStatus('offline', 'Offline', '--ms');
   disconnectBtn.classList.add('hidden');
+  pinCard.classList.add('hidden');
   phoneConnectCard.classList.remove('hidden');
-  showConnectHint('Disconnected. Scan the QR on your laptop to reconnect.');
+  showConnectHint('Disconnected. Scan the QR on your computer to reconnect.');
   closeSettings();
 });
 
@@ -966,7 +1196,8 @@ let tapMoved = false;
 let maxPointersInGesture = 0;
 
 mouseView.addEventListener('pointerdown', (e) => {
-  if (e.target.closest('.button-cluster, .top-bar, .corner-settings-btn, .desk-actions, .connect-card, .settings-sheet')) {
+  if (!authUnlocked || settings.tracking_mode === 'desk') return;
+  if (e.target.closest('.button-cluster, .top-bar, .corner-settings-btn, .corner-vol-btn, .volume-popover, .desk-actions, .connect-card, .settings-sheet, #modeBadge')) {
     return;
   }
   if (isPalm(e)) return;
@@ -983,6 +1214,7 @@ mouseView.addEventListener('pointerdown', (e) => {
 });
 
 mouseView.addEventListener('pointermove', (e) => {
+  if (!authUnlocked || settings.tracking_mode === 'desk') return;
   const prev = activePointers.get(e.pointerId);
   if (!prev || isPalm(e)) return;
 
@@ -1154,13 +1386,15 @@ function scheduleSensorHealthCheck() {
 }
 
 function onDeviceMotion(e) {
-  if (settings.tracking_mode !== 'desk') return;
+  if (!authUnlocked || settings.tracking_mode !== 'desk') return;
   const accGrav = e.accelerationIncludingGravity;
   const linAcc = e.acceleration;
   const rot = e.rotationRate;
   if ((!accGrav || accGrav.x == null) && (!linAcc || linAcc.x == null)) return;
 
-  const accObj = accGrav && accGrav.x != null ? { x: accGrav.x, y: accGrav.y, z: accGrav.z || 9.81 } : { x: 0, y: 0, z: 9.81 };
+  const accObj = accGrav && accGrav.x != null
+    ? { x: accGrav.x, y: accGrav.y, z: accGrav.z ?? 9.81 }
+    : { x: linAcc.x || 0, y: linAcc.y || 0, z: 9.81 };
   const linObj = linAcc && linAcc.x != null ? { x: linAcc.x, y: linAcc.y, z: linAcc.z || 0 } : null;
 
   // Ignore spoofed all-zero readings (e.g. Brave fingerprinting protection)
@@ -1236,12 +1470,25 @@ switchTrackpadBtn.addEventListener('click', () => {
 
 calibrateBtn.addEventListener('click', async () => {
   await enableDeskSensors();
-  calibrateBtn.textContent = 'Hold Still (1.8s)...';
+  calibrateBtn.textContent = 'Keep phone flat & still...';
   calibrateBtn.classList.add('calibrating');
-  await fusion.startCalibration(1800);
+  const res = await fusion.startCalibration(1500);
+  pushSettings({
+    desk_threshold_acc: Number(res.accThreshold.toFixed(3)),
+    desk_threshold_rot: Number(res.rotThreshold.toFixed(3)),
+  });
   calibrateBtn.textContent = 'Calibrated! Tap to Re-Calibrate';
   calibrateBtn.classList.remove('calibrating');
   haptic(20);
+});
+
+modeBadge.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const nextMode = settings.tracking_mode === 'desk' ? 'trackpad' : 'desk';
+  activePointers.clear();
+  fusion.resetMotion();
+  pushSettings({ tracking_mode: nextMode });
+  haptic(10);
 });
 
 // ── Game Mode (Hide On-Screen Nav Bar + Wake Lock + Back Trap) ──
@@ -1418,7 +1665,9 @@ function applySettingsToUI() {
     invertY: !!settings.invert_y,
   });
 
-  modeBadge.textContent = settings.tracking_mode === 'desk' ? 'TABLE / DESK' : 'TRACKPAD';
+  modeBadge.textContent = settings.tracking_mode === 'desk'
+    ? 'TABLE / DESK · Tap for Trackpad'
+    : 'TRACKPAD · Tap for Table';
   if (sensorLiveDebug) {
     sensorLiveDebug.classList.toggle('hidden', settings.tracking_mode !== 'desk');
     if (settings.tracking_mode === 'desk' && motionEventCount === 0) {

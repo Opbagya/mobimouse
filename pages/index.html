@@ -31,7 +31,7 @@
         <a class="nav-link" href="#features">Features</a>
         <a class="nav-link" href="#install">Install</a>
         <a class="nav-link" href="https://github.com/Opbagya/mobimouse" target="_blank" rel="noopener">GitHub</a>
-        <button type="button" class="btn" id="desktopQrBtn">Show QR</button>
+        <button type="button" class="btn" id="desktopQrBtn">Show QR Code</button>
         <button type="button" class="btn hidden" id="installPwaBtn">Install App</button>
       </nav>
     </header>
@@ -45,9 +45,10 @@
           Control your MacBook or Windows PC over Wi-Fi or your phone's hotspot with a fast Rust receiver and zero cables.
         </p>
         <div class="hero-ctas">
-          <button type="button" class="btn btn-accent" id="hubConnectQrBtn">Connect</button>
+          <button type="button" class="btn btn-accent btn-hero-connect" id="hubConnectQrBtn">Connect Phone (QR Code)</button>
           <button type="button" class="btn" id="hubSettingsBtn">Customize Phone Layout</button>
         </div>
+        <p class="hero-connect-hint">Click <strong>Connect Phone</strong> to open the QR code and desktop passcode for your phone.</p>
       </div>
 
       <!-- macOS Browser Search + Phone Hardware Showcase -->
@@ -191,12 +192,15 @@
         </div>
 
         <div class="panel">
-          <h3>2. Install on iPhone or Android</h3>
+          <h3>2. Open on iPhone or Android</h3>
           <p class="plain-explain">
-            <strong>How to install as an app:</strong> Open <strong>mobimouse.pages.dev</strong> in <strong>Safari</strong> (iPhone) or <strong>Chrome</strong> (Android)—not inside another app's mini-browser. On iPhone, tap <strong>Share (□↑) → Add to Home Screen</strong>. On Android, tap <strong>⋮ → Add to Home screen / Install app</strong>. It then opens fullscreen like a normal app.
+            <strong>Best browsers:</strong> Open <strong>mobimouse.pages.dev</strong> in <strong>Chrome</strong> (Android) or <strong>Safari</strong> (iPhone). Privacy-locked browsers like <strong>Brave</strong> turn off phone motion sensors by default, so table sliding only works properly in Chrome or Safari.
+          </p>
+          <p class="plain-explain">
+            <strong>Install as an app:</strong> In Safari (iPhone), tap <strong>Share (□↑) → Add to Home Screen</strong>. In Chrome (Android), tap <strong>⋮ → Install app / Add to Home screen</strong>.
           </p>
           <p class="plain-explain" style="margin-bottom:0">
-            Connect both devices to the same Wi-Fi or your phone's hotspot. Open <strong>MobiMouse</strong> on your laptop, press <strong>Connect Phone</strong>, then tap <strong>Scan QR</strong> on your phone and point it at the code on the laptop screen. No IP address to type.
+            Keep both devices on the same Wi-Fi or your phone's hotspot. Click <strong>Connect Phone</strong> on your computer, tap <strong>Scan QR</strong> on your phone, and enter the 4-digit passcode shown on your computer screen.
           </p>
         </div>
       </div>
@@ -214,15 +218,15 @@
     </footer>
   </div>
 
-  <!-- Desktop-only QR Code Modal -->
+  <!-- Desktop-only QR Code & Passcode Modal -->
   <div id="desktopQrModal" class="qr-modal hidden" aria-label="Connect Phone QR Code">
     <div class="qr-modal-card">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-        <h3 style="margin:0;font-size:16px;">Scan to Connect Phone</h3>
+        <h3 style="margin:0;font-size:17px;">Connect Your Phone</h3>
         <button type="button" class="btn" id="closeDesktopQrBtn" style="padding:5px 11px;font-size:12px;">Close</button>
       </div>
       <div id="desktopQrBody" style="text-align:center;">
-        <p style="font-size:13px;color:var(--text-muted);margin:8px 0;">Checking local MobiMouse receiver...</p>
+        <p style="font-size:13px;color:var(--text-muted);margin:8px 0;">Checking MobiMouse on this computer...</p>
       </div>
     </div>
   </div>
@@ -295,32 +299,49 @@
       <button type="button" class="mouse-btn" id="rightBtn" aria-label="Right Click">R</button>
     </section>
 
-    <!-- Lower Trackpad / Connect Card / Desk Calibrate -->
+    <!-- Lower Trackpad / Connect Card / Passcode / Desk Calibrate -->
     <div class="surface-center-info">
-      <div class="mode-badge" id="modeBadge">TABLE / DESK</div>
+      <button type="button" class="mode-badge" id="modeBadge" title="Tap to switch tracking mode" style="background:none;border:0;padding:4px 10px;cursor:pointer;pointer-events:auto;">TABLE / DESK · Tap to switch</button>
       <div id="sensorLiveDebug" style="font-family:var(--font-mono);font-size:10px;color:var(--text-muted);opacity:0.75;"></div>
 
       <div class="connect-card hidden" id="phoneConnectCard">
-        <h3>Connect to Laptop</h3>
-        <p>Open MobiMouse on your laptop, press <strong>Connect Phone</strong>, then scan the QR code with this camera.</p>
+        <h3>Connect to Your Computer</h3>
+        <p>Open <strong>MobiMouse</strong> on your computer, click <strong>Connect Phone</strong>, and scan the QR code.</p>
         <div class="scan-btn-wrap" id="scanWrap">
           <button type="button" class="btn btn-accent" id="qrScanBtn" style="white-space:nowrap;flex-shrink:0;">Scan QR</button>
           <button type="button" class="btn" id="backToHubBtn" style="white-space:nowrap;flex-shrink:0;">Setup Guide</button>
         </div>
 
         <p id="scanHint" class="hidden" style="margin:8px 0 0;font-size:11px;color:var(--warn);">
-          Camera QR scanner unavailable in this browser. Scan with your phone camera or enter laptop IP in Settings.
+          Camera scanner isn't available in this browser. Point your phone's regular Camera app at the QR code instead.
         </p>
 
+        <div class="browser-note">
+          <strong>Which browser works best?</strong> Use <strong>Chrome</strong> on Android or <strong>Safari</strong> on iPhone. Browsers with strict privacy settings like <strong>Brave</strong> block phone movement sensors by default, so sliding your phone on a table won't move the cursor there.
+        </div>
+
         <p style="margin:10px 0 0;font-size:11px;color:var(--text-muted);line-height:1.45;">
-          <strong>Safe &amp; Encrypted:</strong> Connects directly over your local Wi-Fi using a one-time QR token. Zero data collected.
+          <strong>Safe &amp; Private:</strong> Uses a 4-digit passcode shown only on your computer screen. Your cursor data stays on your Wi-Fi.
         </p>
       </div>
 
+      <div class="connect-card hidden" id="pinCard">
+        <h3>Enter Desktop Passcode</h3>
+        <p>Look at your computer screen and type the 4-digit passcode shown next to the QR code.</p>
+        <div class="pin-row">
+          <input id="pinInput" class="pin-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" placeholder="0000" aria-label="4-digit desktop passcode" />
+        </div>
+        <div id="pinError" class="hidden" style="margin:6px 0 0;font-size:12px;color:#E5C07B;text-align:center;"></div>
+        <div class="scan-btn-wrap" style="margin-top:10px;justify-content:center;">
+          <button type="button" class="btn btn-accent" id="pinSubmitBtn" style="flex:1;">Unlock Mouse</button>
+          <button type="button" class="btn" id="pinCancelBtn">Cancel</button>
+        </div>
+      </div>
+
       <div class="desk-actions hidden" id="deskActions">
-        <button type="button" class="calibrate-btn" id="calibrateBtn">Calibrate Table Sensors (Hold Still)</button>
-        <div id="sensorAlert" class="hidden" style="margin-top:6px;padding:10px 12px;border-radius:12px;background:rgba(24,27,31,0.95);border:1px solid var(--warn);max-width:300px;font-size:12px;color:var(--text);">
-          <div id="sensorAlertText" style="margin-bottom:8px;color:var(--warn);">Motion sensors are blocked by your browser.</div>
+        <button type="button" class="calibrate-btn" id="calibrateBtn">Calibrate Table Sensors</button>
+        <div id="sensorAlert" class="hidden browser-note" style="margin-top:6px;max-width:300px;">
+          <div id="sensorAlertText" style="margin-bottom:8px;">Phone motion sensors are turned off in this browser.</div>
           <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
             <button type="button" class="btn btn-accent hidden" id="allowSensorsBtn" style="padding:6px 12px;font-size:12px;">Allow Sensors</button>
             <button type="button" class="btn" id="switchTrackpadBtn" style="padding:6px 12px;font-size:12px;">Use Trackpad</button>

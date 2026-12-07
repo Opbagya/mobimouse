@@ -21,6 +21,8 @@ pub struct AppSettings {
     pub desk_sensitivity: f32,
     pub desk_threshold_acc: f32,
     pub desk_threshold_rot: f32,
+    pub invert_x: bool,
+    pub invert_y: bool,
 }
 
 impl Default for AppSettings {
@@ -38,9 +40,11 @@ impl Default for AppSettings {
             sound_volume: 0.7,
             settings_hold_guard: true,
             haptics_enabled: true,
-            desk_sensitivity: 24000.0,
-            desk_threshold_acc: 0.08,
-            desk_threshold_rot: 0.05,
+            desk_sensitivity: 16000.0,
+            desk_threshold_acc: 0.18,
+            desk_threshold_rot: 0.07,
+            invert_x: false,
+            invert_y: false,
         }
     }
 }

@@ -9,7 +9,7 @@
 //! whose reads can be cached for up to 60 seconds — that is why connections
 //! were slow or never completed.)
 
-use crate::{handle_binary, handle_text, AppState};
+use crate::{handle_binary, handle_peer_text, AppState, PeerState};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::sync::{
@@ -334,68 +334,72 @@ async fn accept_offer(
         let phone_counted = phone_counted_dc.clone();
         let state = state.clone();
         let dc_send = dc.clone();
-        let is_phone = Arc::new(Mutex::new(false));
+        let peer_state = Arc::new(Mutex::new(PeerState::default()));
         let _keep_pc = pc_for_dc.clone();
 
         Box::pin(async move {
             let dc_open = dc_send.clone();
-            let state_open = state.clone();
             dc.on_open(Box::new(move || {
-                let state = state_open.clone();
                 let dc = dc_open.clone();
                 Box::pin(async move {
-                    let init_msg = state.settings.read().ok().map(|s| {
-                        serde_json::json!({
-                            "type": "settings",
-                            "settings": *s,
-                            "connected_phones": state.connected_phones.load(Ordering::Relaxed),
-                        })
-                        .to_string()
-                    });
-                    if let Some(msg) = init_msg {
-                        let _ = dc.send_text(msg).await;
-                    }
+                    // Require the 4-digit desktop passcode before sending settings or accepting input.
+                    let prompt = serde_json::json!({
+                        "type": "auth_required",
+                        "pin_length": 4,
+                    })
+                    .to_string();
+                    let _ = dc.send_text(prompt).await;
                 })
             }));
 
             let state_msg = state.clone();
             let dc_reply = dc_send.clone();
-            let is_phone_msg = is_phone.clone();
+            let peer_msg = peer_state.clone();
             let counted_msg = phone_counted.clone();
             dc.on_message(Box::new(move |msg: DataChannelMessage| {
                 let state = state_msg.clone();
                 let dc = dc_reply.clone();
-                let is_phone = is_phone_msg.clone();
+                let peer_state = peer_msg.clone();
                 let counted = counted_msg.clone();
                 Box::pin(async move {
                     if msg.is_string {
                         if let Ok(txt) = std::str::from_utf8(&msg.data) {
-                            let mut phone_flag = is_phone.lock().await;
-                            if let Some(reply) = handle_text(txt, &state, &mut phone_flag) {
+                            let (outcome, is_phone_now) = {
+                                let mut peer = peer_state.lock().await;
+                                let out = handle_peer_text(txt, &state, &mut peer);
+                                (out, peer.is_phone)
+                            };
+                            if is_phone_now {
+                                counted.store(true, Ordering::SeqCst);
+                            }
+                            for reply in outcome.replies {
                                 let _ = dc.send_text(reply).await;
                             }
-                            if *phone_flag {
-                                counted.store(true, Ordering::SeqCst);
+                            if outcome.disconnect {
+                                let _ = dc.close().await;
                             }
                         }
                     } else {
-                        handle_binary(&msg.data, &state.mouse_tx);
+                        let authed = { peer_state.lock().await.authed };
+                        if authed {
+                            handle_binary(&msg.data, &state.mouse_tx);
+                        }
                     }
                 })
             }));
 
             let state_close = state.clone();
-            let is_phone_close = is_phone.clone();
+            let peer_close = peer_state.clone();
             let keep_pc_close = _keep_pc.clone();
             let counted_close = phone_counted.clone();
             dc.on_close(Box::new(move || {
                 let state = state_close.clone();
-                let is_phone = is_phone_close.clone();
+                let peer_state = peer_close.clone();
                 let _keep = keep_pc_close.clone();
                 let counted = counted_close.clone();
                 Box::pin(async move {
                     let _keep = &_keep;
-                    if *is_phone.lock().await {
+                    if peer_state.lock().await.is_phone {
                         release_phone(&state, &counted);
                     }
                 })

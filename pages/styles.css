@@ -196,8 +196,89 @@ html, body {
 
 .hero-ctas {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
+  align-items: center;
+}
+
+.btn-hero-connect {
+  padding: 14px 28px;
+  font-size: 16px;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(255, 90, 31, 0.28);
+}
+
+.hero-connect-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.browser-note {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #C7CCD4;
+  text-align: left;
+}
+
+.browser-note strong {
+  color: var(--text);
+}
+
+.pin-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.pin-input {
+  width: 170px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: #111315;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.35em;
+  text-align: center;
+  outline: none;
+}
+
+.pin-input:focus {
+  border-color: var(--accent);
+}
+
+.desktop-pin-box {
+  margin: 12px auto 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #111315;
+  border: 1px solid var(--border-strong);
+  display: inline-block;
+  min-width: 190px;
+}
+
+.desktop-pin-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.desktop-pin-code {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.26em;
+  color: var(--text);
 }
 
 /* macOS + Phone Hardware Showcase */
@@ -1079,7 +1160,9 @@ html, body {
 
 .qr-modal-card {
   width: 100%;
-  max-width: 340px;
+  max-width: 400px;
+  max-height: 90vh;
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 20px;

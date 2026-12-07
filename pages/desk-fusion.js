@@ -1,40 +1,7 @@
 // Smooth 60Hz Browser Table-Mouse Sensor Fusion
-// Combines stationary 3D gravity calibration, automatic iOS/Android sign normalization,
-// anti-rebound velocity braking, ZUPT, and EMA output smoothing.
-
-class WindowAverage {
-  constructor(maxLen) {
-    this.maxLen = Math.max(1, maxLen);
-    this.buf = [];
-    this.sum = 0;
-  }
-  avg(v) {
-    this.buf.push(v);
-    this.sum += v;
-    if (this.buf.length > this.maxLen) this.sum -= this.buf.shift();
-    return this.sum / this.buf.length;
-  }
-  reset() {
-    this.buf.length = 0;
-    this.sum = 0;
-  }
-}
-
-class WindowAverage3 {
-  constructor(maxLen) {
-    this.x = new WindowAverage(maxLen);
-    this.y = new WindowAverage(maxLen);
-    this.z = new WindowAverage(maxLen);
-  }
-  avg(v) {
-    return { x: this.x.avg(v.x), y: this.y.avg(v.y), z: this.z.avg(v.z) };
-  }
-  reset() {
-    this.x.reset();
-    this.y.reset();
-    this.z.reset();
-  }
-}
+// Combines stationary 3D gravity calibration (cancels camera-bump tilt),
+// automatic iOS/Android axis sign normalization, lift-off detection,
+// zero-crossing anti-rebound braking, ZUPT, and EMA output smoothing.
 
 class Trapezoid2 {
   constructor() {
@@ -58,28 +25,29 @@ class OrThreshold {
     this.dropoff = Math.max(1, dropoff);
     this.accThresh = accThresh;
     this.rotThresh = rotThresh;
-    this.lastActive = this.dropoff;
+    this.lastActive = this.dropoff + 1;
   }
   active(acc, rot) {
     if (acc > this.accThresh || rot > this.rotThresh) this.lastActive = 0;
     else this.lastActive++;
     return this.lastActive <= this.dropoff;
   }
+  reset() {
+    this.lastActive = this.dropoff + 1;
+  }
 }
 
 export class DeskSensorFusion {
   constructor(opts = {}) {
     this.sensitivity = opts.sensitivity ?? 16000;
-    this.accThreshold = opts.accThreshold ?? 0.14;
-    this.rotThreshold = opts.rotThreshold ?? 0.06;
+    this.accThreshold = opts.accThreshold ?? 0.18;
+    this.rotThreshold = opts.rotThreshold ?? 0.07;
     this.invertX = opts.invertX ?? false;
     this.invertY = opts.invertY ?? false;
 
-    this.activeThreshold = new OrThreshold(5, this.accThreshold, this.rotThreshold);
-    this.gravityInactiveAvg = new WindowAverage3(90);
+    this.activeThreshold = new OrThreshold(3, this.accThreshold, this.rotThreshold);
     this.gravityCurrent = null;
     this.gyroBiasZ = 0;
-    this.gyroBiasAvg = new WindowAverage(90);
 
     this.velTrap = new Trapezoid2();
     this.distTrap = new Trapezoid2();
@@ -90,8 +58,8 @@ export class DeskSensorFusion {
 
     this.calibrating = false;
     this.calibStartTs = 0;
-    this.calibAccSamples = [];
-    this.calibRotSamples = [];
+    this.calibRawGrav = [];
+    this.calibRawRot = [];
   }
 
   configure(opts) {
@@ -99,11 +67,11 @@ export class DeskSensorFusion {
     if (opts.invertX !== undefined) this.invertX = opts.invertX;
     if (opts.invertY !== undefined) this.invertY = opts.invertY;
     if (opts.accThreshold !== undefined) {
-      this.accThreshold = Math.min(Math.max(opts.accThreshold, 0.10), 0.35);
+      this.accThreshold = Math.min(Math.max(opts.accThreshold, 0.14), 0.55);
       this.activeThreshold.accThresh = this.accThreshold;
     }
     if (opts.rotThreshold !== undefined) {
-      this.rotThreshold = Math.min(Math.max(opts.rotThreshold, 0.04), 0.25);
+      this.rotThreshold = Math.min(Math.max(opts.rotThreshold, 0.05), 0.30);
       this.activeThreshold.rotThresh = this.rotThreshold;
     }
   }
@@ -111,26 +79,39 @@ export class DeskSensorFusion {
   startCalibration(durationMs = 1500) {
     this.calibrating = true;
     this.calibStartTs = performance.now();
-    this.calibAccSamples = [];
-    this.calibRotSamples = [];
-    this.gravityInactiveAvg.reset();
-    this.gyroBiasAvg.reset();
+    this.calibRawGrav = [];
+    this.calibRawRot = [];
     this.gravityCurrent = null;
+    this.gyroBiasZ = 0;
     this.resetMotion();
 
     return new Promise((resolve) => {
       setTimeout(() => {
         this.calibrating = false;
-        if (this.calibAccSamples.length > 5) {
-          this.calibAccSamples.sort((a, b) => a - b);
-          this.calibRotSamples.sort((a, b) => a - b);
-          const idx = Math.floor(this.calibAccSamples.length * 0.94);
-          const accNoise = Math.max(0.11, Math.min(0.45, this.calibAccSamples[idx] * 1.4));
-          const rotNoise = Math.max(0.04, Math.min(0.25, this.calibRotSamples[idx] * 1.4));
-          this.accThreshold = accNoise;
-          this.rotThreshold = rotNoise;
-          this.activeThreshold.accThresh = accNoise;
-          this.activeThreshold.rotThresh = rotNoise;
+        if (this.calibRawGrav.length >= 6) {
+          let sx = 0, sy = 0, sz = 0, sr = 0;
+          for (const g of this.calibRawGrav) {
+            sx += g.x;
+            sy += g.y;
+            sz += g.z;
+          }
+          for (const r of this.calibRawRot) sr += r;
+          const n = this.calibRawGrav.length;
+          const meanG = { x: sx / n, y: sy / n, z: sz / n };
+          const meanR = sr / this.calibRawRot.length;
+          this.gravityCurrent = meanG;
+          this.gyroBiasZ = meanR;
+
+          const accNoise = this.calibRawGrav.map((g) => Math.hypot(g.x - meanG.x, g.y - meanG.y));
+          const rotNoise = this.calibRawRot.map((r) => Math.abs(r - meanR));
+          accNoise.sort((a, b) => a - b);
+          rotNoise.sort((a, b) => a - b);
+          const idx = Math.min(accNoise.length - 1, Math.floor(accNoise.length * 0.95));
+
+          this.accThreshold = Math.max(0.18, Math.min(0.55, accNoise[idx] * 1.8 + 0.04));
+          this.rotThreshold = Math.max(0.06, Math.min(0.30, rotNoise[idx] * 1.8 + 0.02));
+          this.activeThreshold.accThresh = this.accThreshold;
+          this.activeThreshold.rotThresh = this.rotThreshold;
         }
         resolve({ accThreshold: this.accThreshold, rotThreshold: this.rotThreshold });
       }, durationMs);
@@ -143,95 +124,105 @@ export class DeskSensorFusion {
     this.smoothDy = 0;
     this.velTrap.reset();
     this.distTrap.reset();
+    this.activeThreshold.reset();
     this.lastActive = false;
   }
 
-  process(dt, accWithGravity, rotZ, linearAcc = null) {
-    if (dt <= 0 || dt > 0.15) return { dx: 0, dy: 0, active: false, dyn: 0 };
+  process(dt, accWithGravity, rotZ, _linearAcc = null) {
+    if (dt <= 0 || dt > 0.08) {
+      this.resetMotion();
+      return { dx: 0, dy: 0, active: false, dyn: 0 };
+    }
 
     // Auto-detect iOS Safari (negative Z when flat screen-up) vs Android Chrome (positive Z)
     const iosSign = accWithGravity.z < -4.0 ? -1 : 1;
     const axG = accWithGravity.x * iosSign;
     const ayG = accWithGravity.y * iosSign;
     const azG = accWithGravity.z * iosSign;
-    const normAcc = { x: axG, y: ayG, z: azG };
 
-    if (!this.gravityCurrent) {
-      this.gravityCurrent = this.gravityInactiveAvg.avg(normAcc);
-      this.gyroBiasZ = this.gyroBiasAvg.avg(rotZ);
+    if (this.calibrating) {
+      // Wait 450ms for tap vibration to settle, then record stationary samples
+      if (performance.now() - this.calibStartTs > 450) {
+        this.calibRawGrav.push({ x: axG, y: ayG, z: azG });
+        this.calibRawRot.push(rotZ);
+      }
       return { dx: 0, dy: 0, active: false, dyn: 0 };
     }
 
-    const useLinear =
-      linearAcc &&
-      linearAcc.x != null &&
-      linearAcc.y != null &&
-      (Math.abs(linearAcc.x) > 0.03 || Math.abs(linearAcc.y) > 0.03);
+    if (!this.gravityCurrent) {
+      this.gravityCurrent = { x: axG, y: ayG, z: azG };
+      this.gyroBiasZ = rotZ;
+      return { dx: 0, dy: 0, active: false, dyn: 0 };
+    }
 
-    const linearX = useLinear ? linearAcc.x * iosSign : axG - this.gravityCurrent.x;
-    const linearY = useLinear ? linearAcc.y * iosSign : ayG - this.gravityCurrent.y;
+    // Lift-off guard: if the phone is lifted/tilted sharply off the desk, pause tracking
+    if (Math.abs(azG - this.gravityCurrent.z) > 2.0) {
+      this.resetMotion();
+      return { dx: 0, dy: 0, active: false, dyn: 0 };
+    }
+
+    const linearX = axG - this.gravityCurrent.x;
+    const linearY = ayG - this.gravityCurrent.y;
     const dynamicAcc = Math.hypot(linearX, linearY);
     const cleanRotZ = rotZ - this.gyroBiasZ;
     const absRotZ = Math.abs(cleanRotZ);
 
-    if (this.calibrating) {
-      this.gravityCurrent = this.gravityInactiveAvg.avg(normAcc);
-      this.gyroBiasZ = this.gyroBiasAvg.avg(rotZ);
-      // Phase 1 (first 500ms): settle gravity; Phase 2: record clean noise floor
-      if (performance.now() - this.calibStartTs > 500) {
-        this.calibAccSamples.push(Math.hypot(axG - this.gravityCurrent.x, ayG - this.gravityCurrent.y));
-        this.calibRotSamples.push(Math.abs(rotZ - this.gyroBiasZ));
+    const active = this.activeThreshold.active(dynamicAcc, absRotZ);
+
+    if (!active) {
+      if (this.lastActive) this.resetMotion();
+      // Gently adapt gravity & gyro bias while resting calmly on the desk
+      if (dynamicAcc < this.accThreshold * 0.75 && absRotZ < this.rotThreshold * 0.75) {
+        this.gravityCurrent.x += (axG - this.gravityCurrent.x) * 0.05;
+        this.gravityCurrent.y += (ayG - this.gravityCurrent.y) * 0.05;
+        this.gravityCurrent.z += (azG - this.gravityCurrent.z) * 0.05;
+        this.gyroBiasZ += (rotZ - this.gyroBiasZ) * 0.05;
       }
+      this.lastActive = false;
       return { dx: 0, dy: 0, active: false, dyn: dynamicAcc };
     }
 
-    const active = this.activeThreshold.active(dynamicAcc, absRotZ);
+    // Remove quiet floor from active acceleration so micro-tremor never integrates into drift
+    const floor = this.accThreshold * 0.45;
+    const effX = Math.abs(linearX) > floor ? Math.sign(linearX) * (Math.abs(linearX) - floor) : 0;
+    const effY = Math.abs(linearY) > floor ? Math.sign(linearY) * (Math.abs(linearY) - floor) : 0;
 
-    if (active) {
-      if (!this.lastActive) {
-        this.gravityInactiveAvg.reset();
-        this.gyroBiasAvg.reset();
-      }
-    } else {
-      this.gravityCurrent = this.gravityInactiveAvg.avg(normAcc);
-      this.gyroBiasZ = this.gyroBiasAvg.avg(rotZ);
+    // Counter-rotate velocity by yaw delta
+    const angle = -cleanRotZ * dt;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const rotVx = this.velocity.x * cos - this.velocity.y * sin;
+    const rotVy = this.velocity.x * sin + this.velocity.y * cos;
+
+    // Gentle damping + anti-rebound zero-crossing clamp
+    const damp = dynamicAcc < this.accThreshold ? 0.65 : 0.90;
+    const dampedVx = rotVx * damp;
+    const dampedVy = rotVy * damp;
+
+    const dv = this.velTrap.step(dt, { x: effX, y: effY });
+    let nextVx = dampedVx + dv.x;
+    let nextVy = dampedVy + dv.y;
+
+    if (dampedVx !== 0 && nextVx !== 0 && Math.sign(nextVx) !== Math.sign(dampedVx) && dynamicAcc < this.accThreshold * 1.5) {
+      nextVx = 0;
+    }
+    if (dampedVy !== 0 && nextVy !== 0 && Math.sign(nextVy) !== Math.sign(dampedVy) && dynamicAcc < this.accThreshold * 1.5) {
+      nextVy = 0;
     }
 
-    let dx = 0;
-    let dy = 0;
+    this.velocity.x = Math.max(-2.5, Math.min(2.5, nextVx));
+    this.velocity.y = Math.max(-2.5, Math.min(2.5, nextVy));
 
-    if (active) {
-      // Counter-rotate velocity by yaw delta
-      const angle = -cleanRotZ * dt;
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
-      const vx = this.velocity.x * cos - this.velocity.y * sin;
-      const vy = this.velocity.x * sin + this.velocity.y * cos;
+    const dist = this.distTrap.step(dt, this.velocity);
+    const rawDx = dist.x * this.sensitivity * (this.invertX ? -1 : 1);
+    const rawDy = -dist.y * this.sensitivity * (this.invertY ? -1 : 1);
 
-      // Gentle damping prevents drift runaway while braking cleanly
-      const damp = dynamicAcc < this.accThreshold ? 0.72 : 0.93;
-      this.velocity.x = vx * damp;
-      this.velocity.y = vy * damp;
+    // EMA low-pass filter smooths 60Hz MEMS tremor without sluggishness
+    const alpha = 0.52;
+    this.smoothDx = Math.max(-90, Math.min(90, alpha * rawDx + (1 - alpha) * this.smoothDx));
+    this.smoothDy = Math.max(-90, Math.min(90, alpha * rawDy + (1 - alpha) * this.smoothDy));
 
-      const dv = this.velTrap.step(dt, { x: linearX, y: linearY });
-      this.velocity.x += dv.x;
-      this.velocity.y += dv.y;
-
-      const dist = this.distTrap.step(dt, this.velocity);
-      const rawDx = dist.x * this.sensitivity * (this.invertX ? -1 : 1);
-      const rawDy = -dist.y * this.sensitivity * (this.invertY ? -1 : 1);
-
-      // EMA low-pass filter smooths 60Hz MEMS tremor without sluggishness
-      const alpha = 0.52;
-      this.smoothDx = alpha * rawDx + (1 - alpha) * this.smoothDx;
-      this.smoothDy = alpha * rawDy + (1 - alpha) * this.smoothDy;
-      dx = this.smoothDx;
-      dy = this.smoothDy;
-    } else if (this.lastActive) {
-      this.resetMotion();
-    }
-
-    this.lastActive = active;
-    return { dx, dy, active, dyn: dynamicAcc };
+    this.lastActive = true;
+    return { dx: this.smoothDx, dy: this.smoothDy, active: true, dyn: dynamicAcc };
   }
 }
