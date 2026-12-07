@@ -51,7 +51,10 @@ if [ "$OS" = "Darwin" ]; then
   <key>CFBundleExecutable</key><string>mobimouse</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSUIElement</key><false/>
+  <!-- Background agent: no Dock icon, so macOS never reports it as
+       "not responding" for not running an AppKit event loop. Spotlight and
+       the Connect window are how you interact with it. -->
+  <key>LSUIElement</key><true/>
 </dict>
 </plist>
 EOF
