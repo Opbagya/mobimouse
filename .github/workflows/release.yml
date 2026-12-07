@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    # The web app, docs and the signaling Worker ship separately; only changes
+    # that can alter the receiver binary need a rebuild. Tags always build.
+    paths-ignore:
+      - "pages/**"
+      - "worker/**"
+      - "**.md"
   workflow_dispatch:
 
 permissions:

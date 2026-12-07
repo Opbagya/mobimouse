@@ -61,7 +61,9 @@ No Rust or developer tools required—downloads the ready-to-run binary and sets
 ### 2. Phone Web App (iPhone & Android)
 1. Open **[https://mobimouse.pages.dev](https://mobimouse.pages.dev)** in **Safari** (iPhone) or **Chrome** (Android).
 2. Tap **Share (□↑) → Add to Home Screen** (iPhone) or **⋮ → Add to Home screen / Install app** (Android).
-3. Scan the QR code shown in your laptop terminal (or tap **Scan** on your phone) and start moving your cursor.
+3. Open **MobiMouse** on the laptop, press **Connect Phone**, then point your phone camera at the QR code (or tap **Scan QR** on the phone). That is all — no IP address, no certificate warning, no "trust this laptop" step.
+
+Both devices must be on the same Wi-Fi or the phone's hotspot. If macOS asks whether to allow incoming connections, click **Allow**. Disconnect from either side when you are done.
 
 ---
 
