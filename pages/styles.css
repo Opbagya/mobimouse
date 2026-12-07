@@ -1279,15 +1279,43 @@ html[data-view="mouse"][data-phone-theme="light"] body {
   color: var(--accent);
 }
 
-/* Native Hardware Mouse Button Deck (keeps current position, does not extend down) */
+/* Centered Hardware Mouse Button Deck + Subtle Grip Advice */
+.mouse-deck-wrap {
+  position: relative;
+  z-index: 15;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0;
+  transform: translateY(var(--btn-offset, 0px));
+}
+
+.mouse-grip-tip {
+  margin: 0 auto 10px;
+  max-width: 300px;
+  padding: 0 16px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--m-muted);
+  opacity: 0.72;
+  text-align: center;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
 .button-cluster {
   position: relative;
   z-index: 15;
   width: calc(100% - 24px);
   max-width: 500px;
   height: var(--btn-height, 42dvh);
-  flex-shrink: 0;
-  margin: var(--btn-offset, 12px) auto 0;
+  max-height: calc(100% - 42px);
+  flex-shrink: 1;
+  margin: 0 auto;
   display: flex;
   align-items: stretch;
   gap: 8px;
@@ -1400,14 +1428,15 @@ html[data-view="mouse"][data-phone-theme="light"] body {
 .surface-center-info {
   position: relative;
   z-index: 8;
-  margin: auto;
+  margin: 0 auto;
+  flex-shrink: 0;
   text-align: center;
   pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 0 16px calc(16px + env(safe-area-inset-bottom));
+  padding: 4px 16px max(16px, env(safe-area-inset-bottom));
 }
 
 .connect-card {

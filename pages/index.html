@@ -325,23 +325,26 @@
       <button type="button" class="vol-mute-btn" id="volMuteBtn">Mute</button>
     </div>
 
-    <!-- Top Mouse Buttons: Left | Scroll Wheel | Right -->
-    <section class="button-cluster" id="buttonCluster" aria-label="Mouse Buttons">
-      <button type="button" class="mouse-btn mouse-btn-left" id="leftBtn" aria-label="Left Click">
-        <span class="mouse-btn-groove" aria-hidden="true"></span>
-        <span class="mouse-key-label">Left</span>
-      </button>
-      <div class="scroll-wheel" id="scrollWheel" role="slider" aria-label="Scroll Wheel">
-        <div class="wheel-housing">
-          <div class="wheel-track" id="wheelTrack"></div>
-          <div class="wheel-indicator"></div>
+    <!-- Centered Mouse Buttons + Subtle Grip Tip -->
+    <div class="mouse-deck-wrap" id="mouseDeckWrap">
+      <p class="mouse-grip-tip" id="mouseGripTip">Hold from the bottom or sides. Keep your palm off the screen.</p>
+      <section class="button-cluster" id="buttonCluster" aria-label="Mouse Buttons">
+        <button type="button" class="mouse-btn mouse-btn-left" id="leftBtn" aria-label="Left Click">
+          <span class="mouse-btn-groove" aria-hidden="true"></span>
+          <span class="mouse-key-label">Left</span>
+        </button>
+        <div class="scroll-wheel" id="scrollWheel" role="slider" aria-label="Scroll Wheel">
+          <div class="wheel-housing">
+            <div class="wheel-track" id="wheelTrack"></div>
+            <div class="wheel-indicator"></div>
+          </div>
         </div>
-      </div>
-      <button type="button" class="mouse-btn mouse-btn-right" id="rightBtn" aria-label="Right Click">
-        <span class="mouse-btn-groove" aria-hidden="true"></span>
-        <span class="mouse-key-label">Right</span>
-      </button>
-    </section>
+        <button type="button" class="mouse-btn mouse-btn-right" id="rightBtn" aria-label="Right Click">
+          <span class="mouse-btn-groove" aria-hidden="true"></span>
+          <span class="mouse-key-label">Right</span>
+        </button>
+      </section>
+    </div>
 
     <!-- Lower Connect Card / Passcode / Desk Calibration -->
     <div class="surface-center-info">
@@ -522,10 +525,10 @@
 
       <div class="setting-group">
         <div class="row-between">
-          <label for="sBtnOffset">Top offset</label>
-          <span class="val" id="vBtnOffset">12px</span>
+          <label for="sBtnOffset">Button offset</label>
+          <span class="val" id="vBtnOffset">0px</span>
         </div>
-        <input id="sBtnOffset" type="range" min="0" max="120" step="2" value="12" />
+        <input id="sBtnOffset" type="range" min="-40" max="60" step="2" value="0" />
       </div>
 
       <div class="setting-group">

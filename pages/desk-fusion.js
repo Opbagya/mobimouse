@@ -1,10 +1,8 @@
-// Tilt-Invariant 60Hz Table-Mouse Sensor Fusion
-// Fixes DC gravity-leak / top-bottom drift by using:
-// 1. Sliding-window acceleration spread (variance) ZUPT — completely immune to
-//    camera-bump tilt or imperfect desk calibration.
-// 2. Pitch/roll gyro guard (rotX/rotY) — detects camera-bump rocking vs flat sliding
-//    and re-anchors gravity immediately when settled.
-// 3. Radial deadzone, coherent coasting bridge, and symmetric vector anti-rebound.
+// Tilt-Invariant 60Hz Table-Mouse Sensor Fusion with Auto-Calibration
+// 1. Automatic idle calibration on startup and after any lift-off or palm touch
+// 2. Sliding-window acceleration spread ZUPT (immune to steady camera-bump tilt)
+// 3. Pitch/roll gyro guard (rotX/rotY) rejecting camera-bump rocking
+// 4. Radial deadzone, coherent coasting bridge, and symmetric vector anti-rebound
 
 class Trapezoid2 {
   constructor() {
@@ -30,11 +28,11 @@ export class DeskSensorFusion {
     this.rotThreshold = opts.rotThreshold ?? 0.08;
     this.invertX = opts.invertX ?? false;
     this.invertY = opts.invertY ?? false;
+    this.onAutoCalibrated = opts.onAutoCalibrated || null;
 
     this.gravityCurrent = null;
     this.gyroBias = { x: 0, y: 0, z: 0 };
 
-    // Recent window of raw gravity-included samples for tilt-invariant variance ZUPT
     this.winSize = 6;
     this.winAx = [];
     this.winAy = [];
@@ -48,11 +46,17 @@ export class DeskSensorFusion {
 
     this.active = false;
     this.quietFrames = 0;
-    this.quietStopFrames = 6; // ~100ms coast bridge
+    this.quietStopFrames = 6;
     this.justBrakedFrames = 0;
     this.revHold = 0;
     this.tiltLockFrames = 0;
     this.suppressUntilTs = 0;
+
+    // Silent background auto-calibration buffer (runs on startup + after lift/palm recovery)
+    this.needsAutoCalib = true;
+    this.hasAutoCalibratedOnce = false;
+    this.autoCalibGrav = [];
+    this.autoCalibRot = [];
 
     this.calibrating = false;
     this.calibStartTs = 0;
@@ -64,6 +68,7 @@ export class DeskSensorFusion {
     if (opts.sensitivity !== undefined) this.sensitivity = opts.sensitivity;
     if (opts.invertX !== undefined) this.invertX = opts.invertX;
     if (opts.invertY !== undefined) this.invertY = opts.invertY;
+    if (opts.onAutoCalibrated !== undefined) this.onAutoCalibrated = opts.onAutoCalibrated;
     if (opts.accThreshold !== undefined) {
       this.accThreshold = Math.min(Math.max(opts.accThreshold, 0.12), 0.45);
     }
@@ -72,8 +77,44 @@ export class DeskSensorFusion {
     }
   }
 
-  suppressMotion(durationMs = 80) {
+  suppressMotion(durationMs = 80, reanchor = false) {
     this.suppressUntilTs = Math.max(this.suppressUntilTs, performance.now() + durationMs);
+    this.resetMotion();
+    if (reanchor) {
+      this.needsAutoCalib = true;
+      this.autoCalibGrav.length = 0;
+      this.autoCalibRot.length = 0;
+    }
+  }
+
+  _applySampleBatch(gravSamples, rotSamples, tuneThresholds = true) {
+    const n = gravSamples.length;
+    if (n < 6) return;
+    let sx = 0, sy = 0, sz = 0, rx = 0, ry = 0, rz = 0;
+    for (const g of gravSamples) {
+      sx += g.x;
+      sy += g.y;
+      sz += g.z;
+    }
+    for (const r of rotSamples) {
+      rx += r.x;
+      ry += r.y;
+      rz += r.z;
+    }
+    const meanG = { x: sx / n, y: sy / n, z: sz / n };
+    const rn = rotSamples.length || 1;
+    this.gravityCurrent = meanG;
+    this.gyroBias = { x: rx / rn, y: ry / rn, z: rz / rn };
+
+    if (tuneThresholds) {
+      const accNoise = gravSamples.map((g) => Math.hypot(g.x - meanG.x, g.y - meanG.y));
+      const rotNoise = rotSamples.map((r) => Math.abs(r.z - this.gyroBias.z));
+      accNoise.sort((a, b) => a - b);
+      rotNoise.sort((a, b) => a - b);
+      const idx = Math.min(accNoise.length - 1, Math.floor(accNoise.length * 0.94));
+      this.accThreshold = Math.max(0.14, Math.min(0.42, accNoise[idx] * 1.7 + 0.04));
+      this.rotThreshold = Math.max(0.06, Math.min(0.24, rotNoise[idx] * 1.7 + 0.02));
+    }
   }
 
   startCalibration(durationMs = 1500) {
@@ -83,6 +124,9 @@ export class DeskSensorFusion {
     this.calibRotSamples = [];
     this.gravityCurrent = null;
     this.gyroBias = { x: 0, y: 0, z: 0 };
+    this.needsAutoCalib = false;
+    this.autoCalibGrav.length = 0;
+    this.autoCalibRot.length = 0;
     this.winAx.length = 0;
     this.winAy.length = 0;
     this.winAz.length = 0;
@@ -91,33 +135,8 @@ export class DeskSensorFusion {
     return new Promise((resolve) => {
       setTimeout(() => {
         this.calibrating = false;
-        const n = this.calibGravSamples.length;
-        if (n >= 6) {
-          let sx = 0, sy = 0, sz = 0, rx = 0, ry = 0, rz = 0;
-          for (const g of this.calibGravSamples) {
-            sx += g.x;
-            sy += g.y;
-            sz += g.z;
-          }
-          for (const r of this.calibRotSamples) {
-            rx += r.x;
-            ry += r.y;
-            rz += r.z;
-          }
-          const meanG = { x: sx / n, y: sy / n, z: sz / n };
-          const rn = this.calibRotSamples.length;
-          this.gravityCurrent = meanG;
-          this.gyroBias = { x: rx / rn, y: ry / rn, z: rz / rn };
-
-          const accNoise = this.calibGravSamples.map((g) => Math.hypot(g.x - meanG.x, g.y - meanG.y));
-          const rotNoise = this.calibRotSamples.map((r) => Math.abs(r.z - this.gyroBias.z));
-          accNoise.sort((a, b) => a - b);
-          rotNoise.sort((a, b) => a - b);
-          const idx = Math.min(accNoise.length - 1, Math.floor(accNoise.length * 0.94));
-
-          this.accThreshold = Math.max(0.14, Math.min(0.42, accNoise[idx] * 1.7 + 0.04));
-          this.rotThreshold = Math.max(0.06, Math.min(0.24, rotNoise[idx] * 1.7 + 0.02));
-        }
+        this._applySampleBatch(this.calibGravSamples, this.calibRotSamples, true);
+        this.hasAutoCalibratedOnce = true;
         resolve({ accThreshold: this.accThreshold, rotThreshold: this.rotThreshold });
       }, durationMs);
     });
@@ -179,7 +198,6 @@ export class DeskSensorFusion {
       ? { x: 0, y: 0, z: rotInput }
       : { x: rotInput?.x || 0, y: rotInput?.y || 0, z: rotInput?.z || 0 };
 
-    // Prefer raw hardware accelerationIncludingGravity (zero OEM filter lag/overshoot).
     const useRawGrav = accWithGravity && accWithGravity.z != null;
     const rawZ = useRawGrav ? accWithGravity.z : 9.81;
     const iosSign = rawZ < -4.0 ? -1 : 1;
@@ -200,6 +218,7 @@ export class DeskSensorFusion {
     if (!this.gravityCurrent) {
       this.gravityCurrent = { x: axG, y: ayG, z: azG };
       this.gyroBias = { ...rotObj };
+      this.needsAutoCalib = true;
       return { dx: 0, dy: 0, active: false, dyn: 0 };
     }
 
@@ -208,10 +227,13 @@ export class DeskSensorFusion {
       return { dx: 0, dy: 0, active: false, dyn: 0 };
     }
 
-    // Lift-off guard
+    // Lift-off guard: schedule automatic re-calibration as soon as phone sets back down flat
     if (Math.abs(azG - this.gravityCurrent.z) > 1.35 || win.spreadZ > 1.6) {
       this.resetMotion();
       this.tiltLockFrames = 6;
+      this.needsAutoCalib = true;
+      this.autoCalibGrav.length = 0;
+      this.autoCalibRot.length = 0;
       return { dx: 0, dy: 0, active: false, dyn: 0 };
     }
 
@@ -221,11 +243,13 @@ export class DeskSensorFusion {
     const absRotXY = Math.hypot(cleanRotX, cleanRotY);
     const absRotZ = Math.abs(cleanRotZ);
 
-    // Camera-bump rocking guard: pitching/rolling (rotX/rotY) leaks gravity into Y/X.
-    // Ignore translation during rocking and re-lock gravity once settled flat.
+    // Camera-bump rocking guard
     if (absRotXY > 0.22) {
       this.resetMotion();
       this.tiltLockFrames = 5;
+      this.needsAutoCalib = true;
+      this.autoCalibGrav.length = 0;
+      this.autoCalibRot.length = 0;
       return { dx: 0, dy: 0, active: false, dyn: 0 };
     }
     if (this.tiltLockFrames > 0) {
@@ -243,8 +267,6 @@ export class DeskSensorFusion {
     const linearY = ayG - this.gravityCurrent.y;
     const dynamicAcc = Math.hypot(linearX, linearY);
 
-    // Tilt-invariant activity: if acceleration is low-to-moderate (< 1.2 m/s^2) and flat
-    // (low spreadXY), it is steady tilt/calibration bias, NOT physical sliding.
     const spreadQuietFloor = Math.max(0.11, this.accThreshold * 0.72);
     const hasChangingSignal = win.len < 4 || dynamicAcc > 1.2 || win.spreadXY > spreadQuietFloor;
 
@@ -265,21 +287,34 @@ export class DeskSensorFusion {
     }
 
     if (!this.active) {
-      // Tilt-invariant stationary ZUPT: whenever acceleration spread & pitch/roll are calm,
-      // converge gravityCurrent & gyroBias rapidly so resting at a new slight angle never drifts.
-      if (win.len >= 5 && win.spreadXY < Math.min(0.08, spreadQuietFloor) && absRotXY < 0.14 && absRotZ < this.rotThreshold * 0.9) {
-        const gRate = dynamicAcc > this.accThreshold * 0.9 ? 0.35 : 0.14;
-        this.gravityCurrent.x += (win.meanX - this.gravityCurrent.x) * gRate;
-        this.gravityCurrent.y += (win.meanY - this.gravityCurrent.y) * gRate;
-        this.gravityCurrent.z += (win.meanZ - this.gravityCurrent.z) * gRate;
-        this.gyroBias.x += (rotObj.x - this.gyroBias.x) * 0.06;
-        this.gyroBias.y += (rotObj.y - this.gyroBias.y) * 0.06;
-        this.gyroBias.z += (rotObj.z - this.gyroBias.z) * 0.08;
+      const calm = win.len >= 5 && win.spreadXY < Math.min(0.085, spreadQuietFloor) && absRotXY < 0.14 && absRotZ < this.rotThreshold * 0.9;
+      if (calm) {
+        if (this.needsAutoCalib) {
+          this.autoCalibGrav.push({ x: axG, y: ayG, z: azG });
+          this.autoCalibRot.push(rotObj);
+          if (this.autoCalibGrav.length >= 18) {
+            this._applySampleBatch(this.autoCalibGrav, this.autoCalibRot, !this.hasAutoCalibratedOnce);
+            this.hasAutoCalibratedOnce = true;
+            this.needsAutoCalib = false;
+            this.autoCalibGrav.length = 0;
+            this.autoCalibRot.length = 0;
+            if (this.onAutoCalibrated) {
+              this.onAutoCalibrated({ accThreshold: this.accThreshold, rotThreshold: this.rotThreshold });
+            }
+          }
+        } else {
+          const gRate = dynamicAcc > this.accThreshold * 0.9 ? 0.35 : 0.14;
+          this.gravityCurrent.x += (win.meanX - this.gravityCurrent.x) * gRate;
+          this.gravityCurrent.y += (win.meanY - this.gravityCurrent.y) * gRate;
+          this.gravityCurrent.z += (win.meanZ - this.gravityCurrent.z) * gRate;
+          this.gyroBias.x += (rotObj.x - this.gyroBias.x) * 0.06;
+          this.gyroBias.y += (rotObj.y - this.gyroBias.y) * 0.06;
+          this.gyroBias.z += (rotObj.z - this.gyroBias.z) * 0.08;
+        }
       }
       return { dx: 0, dy: 0, active: false, dyn: dynamicAcc, spread: win.spreadXY };
     }
 
-    // Radial deadzone keeps diagonals and curves smooth without axis snapping
     const floor = this.accThreshold * 0.35;
     let effX = 0;
     let effY = 0;
@@ -289,7 +324,6 @@ export class DeskSensorFusion {
       effY = linearY * radialScale;
     }
 
-    // Counter-rotate velocity by yaw delta so wrist arcs stay desk-aligned
     const angle = -cleanRotZ * dt;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
@@ -307,7 +341,6 @@ export class DeskSensorFusion {
     let nextVx = dampedVx + dv.x;
     let nextVy = dampedVy + dv.y;
 
-    // Symmetric vector anti-rebound during stopping tail
     if (vOldMag > 0.015 && dampedVx * nextVx + dampedVy * nextVy < 0) {
       nextVx = 0;
       nextVy = 0;

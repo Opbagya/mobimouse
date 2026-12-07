@@ -26,7 +26,7 @@ const DEFAULT_SETTINGS = {
   scroll_speed: 1.0,
   natural_scroll: false,
   button_height_pct: 42,
-  button_offset_px: 12,
+  button_offset_px: 0,
   scroll_width_pct: 18,
   palm_rejection_px: 40,
   sound_enabled: true,
@@ -40,7 +40,7 @@ const DEFAULT_SETTINGS = {
   invert_y: false,
   desktop_theme: 'light',
   phone_theme: 'dark',
-  fusion_v: 45,
+  fusion_v: 48,
 };
 
 let settings = { ...DEFAULT_SETTINGS };
@@ -50,10 +50,11 @@ try {
   if (saved) {
     const parsed = JSON.parse(saved);
     settings = { ...DEFAULT_SETTINGS, ...parsed };
-    if (!parsed.fusion_v || parsed.fusion_v < 45) {
+    if (!parsed.fusion_v || parsed.fusion_v < 48) {
       settings.desk_sensitivity = DEFAULT_SETTINGS.desk_sensitivity;
       settings.desk_threshold_acc = DEFAULT_SETTINGS.desk_threshold_acc;
       settings.desk_threshold_rot = DEFAULT_SETTINGS.desk_threshold_rot;
+      settings.button_offset_px = DEFAULT_SETTINGS.button_offset_px;
       settings.fusion_v = DEFAULT_SETTINGS.fusion_v;
       localStorage.setItem('smartmouse_settings', JSON.stringify(settings));
     }
@@ -1366,7 +1367,13 @@ let tapMoved = false;
 let maxPointersInGesture = 0;
 
 mouseView.addEventListener('pointerdown', (e) => {
-  if (!authUnlocked || settings.tracking_mode === 'desk') return;
+  if (!authUnlocked) return;
+  if (settings.tracking_mode === 'desk') {
+    if (!e.target.closest('.button-cluster, .top-bar, .corner-settings-btn, .corner-vol-btn, .volume-popover, .desk-actions, .connect-card, .settings-sheet') || isPalm(e)) {
+      fusion.suppressMotion(160, true);
+    }
+    return;
+  }
   if (e.target.closest('.button-cluster, .top-bar, .corner-settings-btn, .corner-vol-btn, .volume-popover, .desk-actions, .connect-card, .settings-sheet')) {
     return;
   }
@@ -1915,6 +1922,11 @@ function applySettingsToUI() {
     rotThreshold: settings.desk_threshold_rot,
     invertX: !!settings.invert_x,
     invertY: !!settings.invert_y,
+    onAutoCalibrated: () => {
+      if (calibrateBtn && !calibrateBtn.classList.contains('calibrating')) {
+        calibrateBtn.textContent = 'Auto-calibrated · Tap to recalibrate';
+      }
+    },
   });
 
   if (DEBUG && sensorLiveDebug) {
