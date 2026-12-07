@@ -13,6 +13,7 @@ const DEBUG = params.has('debug');
 const dbg = (...a) => { if (DEBUG) console.log('[mm]', Math.round(performance.now()), ...a); };
 const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches || window.navigator.standalone === true;
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.matchMedia('(pointer: coarse)').matches;
+const isAndroid = /Android/i.test(navigator.userAgent);
 
 let sessionToken = params.get('s') || localStorage.getItem('mobimouse_session') || '';
 let targetHost = params.get('host') || localStorage.getItem('smartmouse_host') || '';
@@ -88,7 +89,13 @@ const sensorLiveDebug = document.getElementById('sensorLiveDebug');
 const sensorAlert = document.getElementById('sensorAlert');
 const sensorAlertText = document.getElementById('sensorAlertText');
 const allowSensorsBtn = document.getElementById('allowSensorsBtn');
+const sensorChromeBtn = document.getElementById('sensorChromeBtn');
+const openChromeLink = document.getElementById('openChromeLink');
 const switchTrackpadBtn = document.getElementById('switchTrackpadBtn');
+const homePermBanner = document.getElementById('homePermBanner');
+const homePermBtn = document.getElementById('homePermBtn');
+const homeTestBtn = document.getElementById('homeTestBtn');
+const homeTestMsg = document.getElementById('homeTestMsg');
 
 const leftBtn = document.getElementById('leftBtn');
 const rightBtn = document.getElementById('rightBtn');
@@ -142,18 +149,22 @@ let cameFromMouse = false;
 
 function showMouseView() {
   cameFromMouse = false;
+  wallpaperLayer.classList.remove('hidden');
+  wallpaperDim.classList.remove('hidden');
   hubBackBtn.classList.add('hidden');
   hubView.classList.add('hidden');
   mouseView.classList.remove('hidden');
-  switchViewBtn.textContent = 'Setup Guide';
+  switchViewBtn.textContent = 'Setup guide';
 }
 
 function showHubView(fromMouse = false) {
   cameFromMouse = fromMouse;
+  wallpaperLayer.classList.add('hidden');
+  wallpaperDim.classList.add('hidden');
   hubBackBtn.classList.toggle('hidden', !fromMouse);
   mouseView.classList.add('hidden');
   hubView.classList.remove('hidden');
-  switchViewBtn.textContent = 'Mouse Mode';
+  switchViewBtn.textContent = 'Mouse mode';
   window.scrollTo(0, 0);
 }
 
@@ -210,19 +221,82 @@ document.querySelectorAll('[data-os]').forEach((btn) => {
     document.querySelectorAll('[data-os]').forEach((b) => b.classList.toggle('active', b === btn));
     if (btn.dataset.os === 'win') {
       installCmd.textContent = 'irm https://raw.githubusercontent.com/Opbagya/mobimouse/main/install.ps1 | iex';
-      osNote.innerHTML = 'On Windows PowerShell: paste and press Enter. Click <strong>Allow access</strong> if Firewall asks.';
+      osNote.innerHTML = 'On Windows, click <strong>Allow access</strong> if Windows Firewall asks.';
     } else {
       installCmd.textContent = 'curl -fsSL https://raw.githubusercontent.com/Opbagya/mobimouse/main/install.sh | sh';
-      osNote.innerHTML = 'On Mac Terminal: paste and press Enter. Grant <strong>Accessibility</strong> permission in System Settings.';
+      osNote.innerHTML = 'On Mac, allow <strong>MobiMouse</strong> under System Settings &gt; Privacy &amp; Security &gt; Accessibility.';
     }
   });
 });
 
 const BROWSER_COMPAT_HTML = `
   <div class="browser-note">
-    <strong>Works best on Chrome &amp; Safari:</strong> Use <strong>Chrome</strong> (Android) or <strong>Safari</strong> (iPhone). Privacy browsers like <strong>Brave</strong> turn off phone motion sensors by default, so sliding your phone on a table won't move the cursor there (Trackpad mode still works).
+    <strong>Using Brave?</strong> Brave is a good privacy browser, and by default it blocks your phone's accelerometer and motion sensors. Open <strong>mobimouse.pages.dev</strong> in <strong>Chrome</strong> (Android) or <strong>Safari</strong> (iPhone), then save it to your home screen as an app shortcut for daily use.
   </div>
 `;
+
+function updateHomePermBanner(info) {
+  if (!homePermBanner || !info || info.os !== 'macos') return;
+  const ok = info.accessibility_ok !== false;
+  homePermBanner.classList.toggle('hidden', ok);
+}
+
+{
+  const localToken = typeof window.__LOCAL_TOKEN__ === 'string' ? window.__LOCAL_TOKEN__ : '';
+  if (localToken && homePermBanner && !isMobile) {
+    let homePermPoll = null;
+    const checkLocalPerm = () => {
+      fetch('/api/info', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!d) return;
+          updateHomePermBanner(d);
+          if (d.accessibility_ok && homePermPoll) {
+            clearInterval(homePermPoll);
+            homePermPoll = null;
+          }
+        })
+        .catch(() => {});
+    };
+    checkLocalPerm();
+    if (homePermBtn) {
+      homePermBtn.addEventListener('click', () => {
+        fetch(`/api/access?s=${encodeURIComponent(localToken)}`, { method: 'POST' }).catch(() => {});
+        if (!homePermPoll) {
+          let tries = 0;
+          homePermPoll = setInterval(() => {
+            tries++;
+            checkLocalPerm();
+            if (tries > 24 && homePermPoll) {
+              clearInterval(homePermPoll);
+              homePermPoll = null;
+            }
+          }, 2000);
+        }
+      });
+    }
+    if (homeTestBtn) {
+      homeTestBtn.addEventListener('click', async () => {
+        homeTestMsg.textContent = 'Testing cursor move...';
+        try {
+          const r = await fetch(`/api/selftest?s=${encodeURIComponent(localToken)}`, { method: 'POST' });
+          const d = await r.json();
+          updateHomePermBanner(d);
+          if (d.restarting) {
+            homeTestMsg.textContent = 'Permission detected, refreshing MobiMouse cleanly...';
+            setTimeout(() => location.reload(), 2500);
+          } else if (d.accessibility_ok) {
+            homeTestMsg.textContent = 'Sent a small test move to the right.';
+          } else {
+            homeTestMsg.textContent = 'Still waiting for Accessibility toggle (try toggling MobiMouse off and back on once).';
+          }
+        } catch {
+          homeTestMsg.textContent = 'Could not reach local receiver.';
+        }
+      });
+    }
+  }
+}
 
 async function openDesktopQrModal() {
   desktopQrModal.classList.remove('hidden');
@@ -244,36 +318,36 @@ async function openDesktopQrModal() {
 
       desktopQrBody.innerHTML = `
         <p style="font-size:13px;color:var(--text-muted);margin:4px 0 12px;line-height:1.45;">
-          Open <strong>mobimouse.pages.dev</strong> on your phone, tap <strong>Scan QR</strong>, then type this passcode.
+          Open <strong>mobimouse.pages.dev</strong> in Chrome or Safari on your phone, tap <strong>Scan QR</strong>, then enter this passcode.
         </p>
-        <div style="background:#F5F5F2;border-radius:14px;padding:12px;display:inline-block;">
-          <img src="/api/qr.svg?s=${encodeURIComponent(localToken)}" width="176" height="176" style="display:block;" alt="QR Code" />
+        <div style="background:#FFFFFF;border:1px solid var(--border);border-radius:14px;padding:10px;display:inline-block;">
+          <img src="/api/qr.svg?s=${encodeURIComponent(localToken)}" width="152" height="152" style="display:block;" alt="QR Code" />
         </div>
         <div>
           <div class="desktop-pin-box">
-            <div class="desktop-pin-label">Desktop Passcode</div>
+            <div class="desktop-pin-label">Desktop passcode</div>
             <div class="desktop-pin-code" id="modalPinCode">${pinData.pin || '----'}</div>
           </div>
-          <p style="font-size:11px;color:var(--text-muted);margin:6px 0 10px;">Only shown on this screen so nobody else can control your laptop.</p>
+          <p style="font-size:12px;color:var(--text-muted);margin:6px 0 10px;">Only shown on this screen so nobody else can control your laptop.</p>
         </div>
         <div id="modalConnBanner" style="margin-top:4px;padding:9px 12px;border-radius:10px;${live
-          ? 'background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-weight:600;'
-          : 'background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-muted);'}font-size:12px;">${live
-          ? `${info.connected_phones} Phone Connected`
+          ? 'background:rgba(18,128,72,0.10);border:1px solid rgba(18,128,72,0.30);color:#128048;font-weight:600;'
+          : 'background:var(--bg);border:1px solid var(--border);color:var(--text-muted);'}font-size:13px;">${live
+          ? `${info.connected_phones} phone connected`
           : 'Waiting for phone scan...'}</div>
-        <button type="button" class="btn ${live ? '' : 'hidden'}" id="modalDisconnectBtn" style="width:100%;margin-top:10px;border-color:var(--err);color:var(--err);">Disconnect Phone</button>
+        <button type="button" class="btn btn-danger ${live ? '' : 'hidden'}" id="modalDisconnectBtn" style="width:100%;margin-top:10px;">Disconnect phone</button>
         ${isMac ? `
-          <div id="modalPermBanner" class="${permOk ? 'hidden' : ''}" style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(255,90,31,0.10);border:1px solid #FF5A1F;text-align:left;">
-            <div style="font-size:12px;font-weight:700;color:#FF8A5C;margin-bottom:4px;">Allow cursor control on macOS</div>
-            <div style="font-size:11px;color:#C7CCD4;line-height:1.45;margin-bottom:8px;">Turn on <strong>MobiMouse</strong> under System Settings → Privacy &amp; Security → Accessibility so your phone can move the pointer.</div>
-            <button type="button" class="btn btn-accent" id="modalPermBtn" style="width:100%;padding:8px 12px;font-size:12px;">Open Accessibility Settings</button>
+          <div id="modalPermBanner" class="${permOk ? 'hidden' : ''}" style="margin-top:12px;padding:12px;border-radius:12px;background:#FFF9F2;border:1px solid rgba(201,63,15,0.30);text-align:left;">
+            <div style="font-size:13px;font-weight:600;color:var(--text);margin-bottom:4px;">Allow cursor control on Mac</div>
+            <div style="font-size:12px;color:var(--text-muted);line-height:1.45;margin-bottom:8px;">Turn on <strong>MobiMouse</strong> under System Settings &gt; Privacy &amp; Security &gt; Accessibility. If it already looks on, switch it off and back on once.</div>
+            <button type="button" class="btn btn-accent btn-sm" id="modalPermBtn" style="width:100%;">Open Accessibility Settings</button>
           </div>
           <div style="margin-top:10px;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;">
-            <button type="button" class="btn" id="modalTestCursorBtn" style="padding:7px 14px;font-size:12px;">Test Cursor</button>
-            <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">IP: ${info.lan_ip}</span>
+            <button type="button" class="btn btn-sm" id="modalTestCursorBtn">Test cursor</button>
+            <span style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);">IP: ${info.lan_ip}</span>
           </div>
-          <div id="modalTestMsg" style="margin-top:6px;font-size:11px;color:var(--text-muted);"></div>
-        ` : `<div style="margin-top:10px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">Laptop IP: ${info.lan_ip}</div>`}
+          <div id="modalTestMsg" style="margin-top:6px;font-size:12px;color:var(--text-muted);"></div>
+        ` : `<div style="margin-top:10px;font-family:var(--font-mono);font-size:12px;color:var(--text-muted);">Laptop IP: ${info.lan_ip}</div>`}
         ${BROWSER_COMPAT_HTML}
       `;
 
@@ -299,8 +373,9 @@ async function openDesktopQrModal() {
             const d = await r.json();
             const pb = document.getElementById('modalPermBanner');
             if (pb) pb.classList.toggle('hidden', d.accessibility_ok !== false);
+            updateHomePermBanner(d);
             if (d.restarting) {
-              msg.textContent = 'Permission detected — refreshing MobiMouse cleanly...';
+              msg.textContent = 'Permission detected, refreshing MobiMouse cleanly...';
               setTimeout(() => location.reload(), 2500);
             } else if (d.accessibility_ok) {
               msg.textContent = 'Sent a small cursor jump to the right.';
@@ -323,12 +398,13 @@ async function openDesktopQrModal() {
           const pb = document.getElementById('modalPermBanner');
           if (!b) { clearInterval(pollModal); return; }
           if (pb) pb.classList.toggle('hidden', d.accessibility_ok !== false);
+          updateHomePermBanner(d);
           if (d.connected_phones > 0) {
-            b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-weight:600;font-size:12px;';
-            b.textContent = `${d.connected_phones} Phone Connected — you can minimize this window`;
+            b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:rgba(18,128,72,0.10);border:1px solid rgba(18,128,72,0.30);color:#128048;font-weight:600;font-size:13px;';
+            b.textContent = `${d.connected_phones} phone connected. You can minimize this window.`;
             if (discBtn) discBtn.classList.remove('hidden');
           } else {
-            b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-muted);font-size:12px;';
+            b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--border);color:var(--text-muted);font-size:13px;';
             b.textContent = 'Waiting for phone scan...';
             if (discBtn) discBtn.classList.add('hidden');
           }
@@ -346,11 +422,11 @@ async function openDesktopQrModal() {
     desktopQrBody.innerHTML = `
       <p style="font-size:13px;color:var(--text-muted);margin:6px 0 12px;line-height:1.5;">Your QR code and 4-digit desktop passcode are inside the <strong>MobiMouse</strong> app window on this computer.</p>
       <div id="modalConnBanner" style="margin-top:4px;padding:9px 12px;border-radius:10px;${live
-        ? 'background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-weight:600;'
-        : 'background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-muted);'}font-size:12px;">${live
-        ? 'Phone Connected — you can close this window'
+        ? 'background:rgba(18,128,72,0.10);border:1px solid rgba(18,128,72,0.30);color:#128048;font-weight:600;'
+        : 'background:var(--bg);border:1px solid var(--border);color:var(--text-muted);'}font-size:13px;">${live
+        ? 'Phone connected. You can close this window.'
         : 'Waiting for phone scan...'}</div>
-      <button type="button" class="btn btn-accent" id="openLocalBtn" style="width:100%;margin-top:12px;">Open MobiMouse QR &amp; Passcode</button>
+      <button type="button" class="btn btn-accent" id="openLocalBtn" style="width:100%;margin-top:12px;">Open MobiMouse QR &amp; passcode</button>
       ${BROWSER_COMPAT_HTML}
     `;
     document.getElementById('openLocalBtn').addEventListener('click', () => {
@@ -364,18 +440,18 @@ async function openDesktopQrModal() {
         const b = document.getElementById('modalConnBanner');
         if (!b) { clearInterval(pollModal); return; }
         if (d.connected_phones > 0) {
-          b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-weight:600;font-size:12px;';
-          b.textContent = 'Phone Connected — you can close this window';
+          b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:rgba(18,128,72,0.10);border:1px solid rgba(18,128,72,0.30);color:#128048;font-weight:600;font-size:13px;';
+          b.textContent = 'Phone connected. You can close this window.';
         } else {
-          b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-muted);font-size:12px;';
+          b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--border);color:var(--text-muted);font-size:13px;';
           b.textContent = 'Waiting for phone scan...';
         }
       } catch {}
     }, 1500);
   } catch {
     desktopQrBody.innerHTML = `
-      <p style="font-size:13px;color:var(--text-muted);margin:6px 0 12px;line-height:1.5;">Open the <strong>MobiMouse</strong> app on your computer (from Spotlight or Start Menu) and click <strong>Connect Phone</strong> to see your QR code and passcode.</p>
-      <button type="button" class="btn btn-accent" id="openLocalBtn" style="width:100%;">Open MobiMouse App</button>
+      <p style="font-size:13px;color:var(--text-muted);margin:6px 0 12px;line-height:1.5;">Open the <strong>MobiMouse</strong> app on your computer from Spotlight or the Start Menu and click <strong>Connect phone</strong>.</p>
+      <button type="button" class="btn btn-accent" id="openLocalBtn" style="width:100%;">Open MobiMouse app</button>
       ${BROWSER_COMPAT_HTML}
     `;
     const openLocalBtn = document.getElementById('openLocalBtn');
@@ -590,6 +666,7 @@ function handleIncomingText(txt) {
       pinError.classList.add('hidden');
       disconnectBtn.classList.remove('hidden');
       setStatus('live', 'Live', '--ms');
+      applySettingsToUI();
       sendControl({ type: 'get_settings' });
       if (settings.tracking_mode === 'desk') enableDeskSensors();
     } else if (msg.type === 'auth_fail') {
@@ -677,6 +754,7 @@ function markOffline(hint) {
   disconnectBtn.classList.add('hidden');
   pinCard.classList.add('hidden');
   phoneConnectCard.classList.remove('hidden');
+  applySettingsToUI();
   if (hint) showConnectHint(hint);
 }
 
@@ -1367,6 +1445,19 @@ let motionSentCount = 0;
 let sensorCheckTimer = null;
 let lastMotionTs = 0;
 
+function chromeIntentUrl() {
+  return `intent://${location.host}${location.pathname}${location.search}#Intent;scheme=https;package=com.android.chrome;end`;
+}
+
+if (openChromeLink && isAndroid) {
+  openChromeLink.href = chromeIntentUrl();
+  if (navigator.brave && typeof navigator.brave.isBrave === 'function') {
+    navigator.brave.isBrave().then((isB) => {
+      if (isB) openChromeLink.classList.remove('hidden');
+    }).catch(() => {});
+  }
+}
+
 function scheduleSensorHealthCheck() {
   clearTimeout(sensorCheckTimer);
   if (settings.tracking_mode !== 'desk') {
@@ -1377,9 +1468,13 @@ function scheduleSensorHealthCheck() {
     if (settings.tracking_mode === 'desk' && motionEventCount === 0 && isTransportOpen()) {
       const needsIosTap = typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function';
       sensorAlertText.textContent = needsIosTap
-        ? 'Tap Allow Sensors so moving your phone on the table moves the cursor.'
-        : 'No motion sensor signal (in Brave, allow Motion Sensors / turn off Block Fingerprinting), or use Trackpad.';
+        ? 'Tap Allow sensors so moving your phone on the desk moves the cursor.'
+        : 'Motion sensors are blocked in this browser. Open MobiMouse in Chrome or Safari and install to your home screen, or use touch mode.';
       allowSensorsBtn.classList.toggle('hidden', !needsIosTap);
+      if (sensorChromeBtn && isAndroid && !needsIosTap) {
+        sensorChromeBtn.href = chromeIntentUrl();
+        sensorChromeBtn.classList.remove('hidden');
+      }
       sensorAlert.classList.remove('hidden');
     }
   }, 1400);
@@ -1666,15 +1761,15 @@ function applySettingsToUI() {
   });
 
   modeBadge.textContent = settings.tracking_mode === 'desk'
-    ? 'TABLE / DESK · Tap for Trackpad'
-    : 'TRACKPAD · Tap for Table';
+    ? 'Table mouse'
+    : 'Finger touch';
   if (sensorLiveDebug) {
     sensorLiveDebug.classList.toggle('hidden', settings.tracking_mode !== 'desk');
     if (settings.tracking_mode === 'desk' && motionEventCount === 0) {
       sensorLiveDebug.textContent = 'Waiting for motion sensors...';
     }
   }
-  deskActions.classList.toggle('hidden', settings.tracking_mode !== 'desk');
+  deskActions.classList.toggle('hidden', settings.tracking_mode !== 'desk' || !authUnlocked);
   if (settings.tracking_mode === 'desk') enableDeskSensors();
   modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === settings.tracking_mode));
 

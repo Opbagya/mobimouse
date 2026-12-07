@@ -4,78 +4,98 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="MobiMouse" />
-  <meta name="theme-color" content="#111315" />
-  <title>MobiMouse — Turn Your Phone Into a Wireless Mouse</title>
+  <meta name="theme-color" content="#F7F7F4" />
+  <title>MobiMouse: Use your phone like a real mouse</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <!-- Custom Wallpaper Background -->
+  <!-- Custom Wallpaper Background (active inside Phone Mouse View) -->
   <div class="wallpaper-layer" id="wallpaperLayer"></div>
   <div class="wallpaper-dim" id="wallpaperDim"></div>
 
-  <!-- 1. DESKTOP LANDING & SETUP HUB -->
+  <!-- 1. DESKTOP HOMEPAGE & SETUP GUIDE (Light Mode Default) -->
   <div class="hub-view" id="hubView">
     <header class="hub-header">
       <div class="brand">
-        <button type="button" class="btn hidden" id="hubBackBtn" style="padding:7px 14px;">Back</button>
-        <img src="/icon.svg" width="32" height="32" alt="MobiMouse" />
+        <button type="button" class="btn hidden" id="hubBackBtn">Back</button>
+        <img src="/icon.svg" width="30" height="30" alt="MobiMouse icon" />
         <span class="brand-name">MobiMouse</span>
       </div>
 
       <nav class="header-actions" aria-label="Primary">
-        <a class="nav-link" href="#features">Features</a>
-        <a class="nav-link" href="#install">Install</a>
+        <a class="nav-link" href="#features">How it feels</a>
+        <a class="nav-link" href="#install">Install guide</a>
         <a class="nav-link" href="https://github.com/Opbagya/mobimouse" target="_blank" rel="noopener">GitHub</a>
-        <button type="button" class="btn" id="desktopQrBtn">Show QR Code</button>
-        <button type="button" class="btn hidden" id="installPwaBtn">Install App</button>
+        <button type="button" class="btn btn-sm" id="desktopQrBtn">Show QR code</button>
+        <button type="button" class="btn btn-sm hidden" id="installPwaBtn">Install app</button>
       </nav>
     </header>
 
-    <!-- Editorial Hero + macOS / iPhone Showcase -->
+    <!-- Shown automatically on Mac when Accessibility permission needs to be switched on -->
+    <div id="homePermBanner" class="home-perm-banner hidden" role="status">
+      <div class="home-perm-copy">
+        <strong>Allow cursor control on this Mac</strong>
+        <p>macOS blocks cursor movement after installing or updating an app until Accessibility is turned on. Open Accessibility settings and enable <strong>MobiMouse</strong> (if it already looks on, turn it off and back on once).</p>
+        <div id="homeTestMsg" class="home-perm-status"></div>
+      </div>
+      <div class="home-perm-actions">
+        <button type="button" class="btn btn-accent btn-sm" id="homePermBtn">Open Accessibility Settings</button>
+        <button type="button" class="btn btn-sm" id="homeTestBtn">Test cursor</button>
+      </div>
+    </div>
+
+    <!-- Hero Split: Clear copy + Minimal light-mode Mac/Phone diagram -->
     <section class="hero-split">
       <div class="hero-copy">
-        <h1>Your phone, now a precision wireless mouse.</h1>
+        <h1>Use your phone like a real mouse</h1>
         <p class="hero-lead">
-          Glide your finger on the trackpad or slide your phone flat on a desk or table like a real mouse—not waving in mid-air.
-          Control your MacBook or Windows PC over Wi-Fi or your phone's hotspot with a fast Rust receiver and zero cables.
+          Set your phone flat on your desk and slide it like a normal mouse. Left click, right click, and scroll wirelessly over Wi-Fi or your phone hotspot.
         </p>
         <div class="hero-ctas">
-          <button type="button" class="btn btn-accent btn-hero-connect" id="hubConnectQrBtn">Connect Phone (QR Code)</button>
-          <button type="button" class="btn" id="hubSettingsBtn">Customize Phone Layout</button>
+          <button type="button" class="btn btn-accent btn-hero-connect" id="hubConnectQrBtn">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+              <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+              <path d="M14 14h3v3h-3zM19 14h2v2M14 19h2v2M19 19h2v2"/>
+            </svg>
+            <span>Connect phone</span>
+          </button>
+          <button type="button" class="btn btn-secondary-action" id="hubSettingsBtn">Customize layout</button>
         </div>
-        <p class="hero-connect-hint">Click <strong>Connect Phone</strong> to open the QR code and desktop passcode for your phone.</p>
+        <p class="hero-connect-hint">Click <strong>Connect phone</strong> to open your QR code and 4-digit passcode.</p>
       </div>
 
-      <!-- macOS Browser Search + Phone Hardware Showcase -->
+      <!-- Minimal Mac Window + Desk Phone Diagram -->
       <div class="showcase-stage" aria-hidden="true">
         <div class="mac-window">
           <div class="mac-titlebar">
             <span class="mac-dot r"></span>
             <span class="mac-dot y"></span>
             <span class="mac-dot g"></span>
-            <span class="mac-url">google.com/search?q=mobimouse</span>
+            <span class="mac-url">mobimouse.local</span>
           </div>
           <div class="mac-canvas">
             <div class="mac-search-bar">
               <span></span>
-              <span class="search-query">mobimouse wireless</span>
+              <span class="search-query">Search anything</span>
             </div>
             <div class="mac-result">
-              <div class="res-link">MobiMouse — Wireless Phone Mouse</div>
+              <div class="res-link">MobiMouse Desktop App</div>
               <div class="res-line w85"></div>
               <div class="res-line w60"></div>
             </div>
             <div class="mac-result">
-              <div class="res-link">Fast Rust Receiver for Mac &amp; Windows</div>
+              <div class="res-link">Connected via Wi-Fi + 4-digit PIN</div>
               <div class="res-line w75"></div>
             </div>
             <svg class="mac-cursor" viewBox="0 0 24 24" width="22" height="22">
-              <path d="M4 2l14 10.5-6.2 1.3-3.1 5.7L4 2z" fill="#F5F5F2" stroke="#111315" stroke-width="1.5"/>
+              <path d="M4 2l14 10.5-6.2 1.3-3.1 5.7L4 2z" fill="#14161A" stroke="#FFFFFF" stroke-width="1.5"/>
             </svg>
           </div>
         </div>
@@ -88,93 +108,76 @@
             <div class="pm-btn">R</div>
           </div>
           <div class="phone-pad-area">
-            <span>TRACKPAD</span>
+            <span>SLIDE ON DESK</span>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Features Section (Asymmetric, Minimal) -->
+    <!-- Core Highlights -->
     <section class="features-section" id="features">
       <div class="section-head">
-        <h2>Built to feel like real hardware.</h2>
-        <p>Every detail is tuned for zero lag, big or small hands, and zero accidental taps.</p>
+        <h2>Built like a desk mouse</h2>
+        <p>Simple physical controls, local Wi-Fi speed, and nothing extra in the way.</p>
       </div>
 
       <div class="feature-rows">
         <div class="feature-item">
           <div class="feature-icon">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
           </div>
           <div>
-            <h3>Trackpad &amp; Desk IMU Modes</h3>
-            <p>Glide your finger like a MacBook trackpad, or switch to Desk IMU to slide your phone on the table like a physical mouse.</p>
+            <h3>Slides flat on your table</h3>
+            <p>Set your phone down like a real mouse instead of tilting it in the air.</p>
           </div>
         </div>
 
         <div class="feature-item">
           <div class="feature-icon">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><line x1="12" y1="8" x2="12" y2="16"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><line x1="12" y1="7" x2="12" y2="11"/></svg>
           </div>
           <div>
-            <h3>Smooth Inertial Scroll Wheel</h3>
-            <p>Flick the center wheel for buttery momentum scrolling with crisp mechanical sound ticks—or mute audio anytime in settings.</p>
+            <h3>Left click, right click, and scroll wheel</h3>
+            <p>Full-size buttons plus a smooth scroll wheel with optional click sound ticks.</p>
           </div>
         </div>
 
         <div class="feature-item">
           <div class="feature-icon">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M3 12h18"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h16M4 16h16M9 5v6M15 13v6"/></svg>
           </div>
           <div>
-            <h3>Adjustable for Any Hand Size</h3>
-            <p>Resize Left/Right button height, scroll wheel width, and bottom margin so your thumb never hits the phone's home bar.</p>
+            <h3>Sized for your hand</h3>
+            <p>Adjust button height, reach offset, scroll width, and wallpaper anytime.</p>
           </div>
         </div>
 
         <div class="feature-item">
           <div class="feature-icon">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
           </div>
           <div>
-            <h3>Palm Rejection &amp; Game Mode</h3>
-            <p>Ignores accidental palm touches, hides Android's bottom navigation buttons in fullscreen, and guards corner settings with a hold-to-open ring.</p>
-          </div>
-        </div>
-
-        <div class="feature-item">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
-          </div>
-          <div>
-            <h3>Custom Wallpaper</h3>
-            <p>Pick a matte color or upload any photo from your phone as your mouse background with adjustable dimming.</p>
-          </div>
-        </div>
-
-        <div class="feature-item">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></svg>
-          </div>
-          <div>
-            <h3>Same Wi-Fi or Hotspot</h3>
-            <p>Works anywhere—home Wi-Fi, office network, or your phone's mobile hotspot—with a binary Rust WebSocket for near-zero lag.</p>
+            <h3>4-digit screen passcode</h3>
+            <p>Even with the QR code, nobody can move your cursor without the PIN shown on your computer.</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 2-Step Install Section -->
+    <!-- Structured Point-Wise Install Guide -->
     <section class="install-section" id="install">
+      <div class="section-head">
+        <h2>Setup in two quick steps</h2>
+        <p>Takes under a minute on your computer and phone.</p>
+      </div>
+
       <div class="hub-grid">
         <div class="panel">
           <h3>1. Install on Mac or Windows</h3>
-          <p class="plain-explain">
-            <strong>Why a tiny laptop helper?</strong> Web browsers block websites from moving your mouse arrow for security. Run this one command on your laptop—it prints a QR code and address for your phone.
-          </p>
+          <p class="plain-sub">Browsers block websites from controlling your cursor for safety, so this small helper runs locally.</p>
 
           <div class="os-tabs">
-            <button type="button" class="tab-btn active" data-os="mac">macOS (Terminal)</button>
+            <button type="button" class="tab-btn active" data-os="mac">Mac (Terminal)</button>
             <button type="button" class="tab-btn" data-os="win">Windows (PowerShell)</button>
           </div>
 
@@ -183,59 +186,61 @@
             <button type="button" class="copy-btn" id="copyCmdBtn">Copy</button>
           </div>
 
-          <p class="plain-explain" id="osNote" style="margin-bottom:8px">
-            On Mac, grant <strong>Accessibility</strong> permission to Terminal in <em>System Settings → Privacy &amp; Security → Accessibility</em>.
-          </p>
-          <p class="plain-explain" style="margin-bottom:0;font-size:12px;">
-            <strong>Safe &amp; Private:</strong> Permissions are only used to move your cursor locally. Zero data is ever collected or sent to the internet.
-          </p>
+          <ol class="step-list" id="desktopStepList">
+            <li>Paste the command into Terminal or PowerShell and press Enter.</li>
+            <li>Open <strong>MobiMouse</strong> from Spotlight on Mac or Start Menu on Windows.</li>
+            <li id="osNote">On Mac, allow <strong>MobiMouse</strong> under System Settings &gt; Privacy &amp; Security &gt; Accessibility.</li>
+            <li>All cursor data stays on your local Wi-Fi. Nothing is uploaded.</li>
+          </ol>
         </div>
 
         <div class="panel">
-          <h3>2. Open on iPhone or Android</h3>
-          <p class="plain-explain">
-            <strong>Best browsers:</strong> Open <strong>mobimouse.pages.dev</strong> in <strong>Chrome</strong> (Android) or <strong>Safari</strong> (iPhone). Privacy-locked browsers like <strong>Brave</strong> turn off phone motion sensors by default, so table sliding only works properly in Chrome or Safari.
-          </p>
-          <p class="plain-explain">
-            <strong>Install as an app:</strong> In Safari (iPhone), tap <strong>Share (□↑) → Add to Home Screen</strong>. In Chrome (Android), tap <strong>⋮ → Install app / Add to Home screen</strong>.
-          </p>
-          <p class="plain-explain" style="margin-bottom:0">
-            Keep both devices on the same Wi-Fi or your phone's hotspot. Click <strong>Connect Phone</strong> on your computer, tap <strong>Scan QR</strong> on your phone, and enter the 4-digit passcode shown on your computer screen.
-          </p>
+          <h3>2. Connect your phone</h3>
+          <p class="plain-sub">Keep both your computer and phone on the same Wi-Fi or your phone hotspot.</p>
+
+          <ol class="step-list">
+            <li>Open <strong>mobimouse.pages.dev</strong> in <strong>Chrome</strong> (Android) or <strong>Safari</strong> (iPhone).</li>
+            <li>Save it as a shortcut app on your home screen: <strong>Share &gt; Add to Home Screen</strong> on iPhone, or <strong>Menu &gt; Install app</strong> in Chrome on Android.</li>
+            <li>Click <strong>Connect phone</strong> on this computer, scan the QR code, and enter the <strong>4-digit passcode</strong> shown on your computer screen.</li>
+          </ol>
+
+          <div class="browser-note">
+            <strong>Using Brave?</strong> Brave is a great privacy browser, and by default it blocks phone <strong>accelerometer and motion sensors</strong> to prevent tracking. Because moving your phone on a table relies on those sensors, open MobiMouse in <strong>Chrome</strong> or <strong>Safari</strong> and install it to your home screen for everyday use.
+          </div>
         </div>
       </div>
     </section>
 
     <footer class="hub-footer">
       <div class="footer-left">
-        <img src="/icon.svg" width="20" height="20" alt="MobiMouse" />
+        <img src="/icon.svg" width="18" height="18" alt="MobiMouse" />
         <span>MobiMouse</span>
       </div>
       <div class="footer-links">
         <a href="https://github.com/Opbagya/mobimouse" target="_blank" rel="noopener">GitHub</a>
-        <a href="mailto:Onkarbagimani@gmail.com">Contact: Onkarbagimani@gmail.com</a>
+        <a href="mailto:Onkarbagimani@gmail.com">Onkarbagimani@gmail.com</a>
       </div>
     </footer>
   </div>
 
   <!-- Desktop-only QR Code & Passcode Modal -->
-  <div id="desktopQrModal" class="qr-modal hidden" aria-label="Connect Phone QR Code">
+  <div id="desktopQrModal" class="qr-modal hidden" aria-label="Connect your phone">
     <div class="qr-modal-card">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-        <h3 style="margin:0;font-size:17px;">Connect Your Phone</h3>
-        <button type="button" class="btn" id="closeDesktopQrBtn" style="padding:5px 11px;font-size:12px;">Close</button>
+      <div class="modal-head">
+        <h3>Connect your phone</h3>
+        <button type="button" class="btn btn-sm" id="closeDesktopQrBtn">Close</button>
       </div>
       <div id="desktopQrBody" style="text-align:center;">
-        <p style="font-size:13px;color:var(--text-muted);margin:8px 0;">Checking MobiMouse on this computer...</p>
+        <p style="font-size:13px;color:var(--text-muted);margin:8px 0;">Looking for MobiMouse on this computer...</p>
       </div>
     </div>
   </div>
 
   <!-- 2. PHONE MOUSE SURFACE VIEW -->
-  <main class="mouse-view hidden" id="mouseView" aria-label="Mouse Surface">
+  <main class="mouse-view hidden" id="mouseView" aria-label="Mouse surface">
     <div class="surface-grid" aria-hidden="true"></div>
 
-    <!-- Top-Left Status & Game Mode -->
+    <!-- Top-Left Status & Screen Lock -->
     <div class="top-bar">
       <div class="status-badge" id="statusPill">
         <span class="dot" id="statusDot"></span>
@@ -243,21 +248,21 @@
         <span class="latency-text" id="latencyText">--ms</span>
       </div>
 
-      <button type="button" class="pill-btn" id="gameModeBtn" title="Hide navigation bar (Game Mode)">
-        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <button type="button" class="pill-btn" id="gameModeBtn" title="Hide navigation bar">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
           <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
         </svg>
         <span id="gameModeLabel">Lock</span>
       </button>
     </div>
 
-    <!-- Top-Right Corner Volume & Settings Buttons (Both Hold-guarded) -->
+    <!-- Top-Right Corner Volume & Settings Buttons (Hold-guarded) -->
     <button type="button" class="corner-btn corner-vol-btn" id="volumeTrigger" aria-label="Volume (Hold to open)">
       <svg class="hold-ring" viewBox="0 0 34 34">
         <circle class="hold-ring-bg" cx="17" cy="17" r="15" />
         <circle class="hold-ring-progress" id="volHoldRing" cx="17" cy="17" r="15" />
       </svg>
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
         <polygon points="13 5 8 9 4 9 4 15 8 15 13 19 13 5"/>
         <path d="M17.5 8.5a5 5 0 0 1 0 7"/>
       </svg>
@@ -268,16 +273,16 @@
         <circle class="hold-ring-bg" cx="17" cy="17" r="15" />
         <circle class="hold-ring-progress" id="holdRing" cx="17" cy="17" r="15" />
       </svg>
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="3"/>
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
       </svg>
     </button>
 
-    <!-- 3D Circular Rotary Volume Knob Popover -->
+    <!-- Circular Rotary Volume Knob Popover -->
     <div class="volume-popover hidden" id="volumePopover" aria-label="Laptop Volume Control">
       <div class="vol-header">
-        <span>VOLUME</span>
+        <span>Volume</span>
         <button type="button" class="vol-close" id="volCloseBtn" aria-label="Close Volume">✕</button>
       </div>
       <div class="rotary-stage" id="volKnob" role="slider" aria-label="Rotary Volume Knob">
@@ -289,7 +294,7 @@
       <button type="button" class="vol-mute-btn" id="volMuteBtn">Mute</button>
     </div>
 
-    <!-- Ergonomic Top Button Cluster: Left | Scroll Wheel | Right -->
+    <!-- Top Mouse Buttons: Left | Scroll Wheel | Right -->
     <section class="button-cluster" id="buttonCluster" aria-label="Mouse Buttons">
       <button type="button" class="mouse-btn" id="leftBtn" aria-label="Left Click">L</button>
       <div class="scroll-wheel" id="scrollWheel" role="slider" aria-label="Scroll Wheel">
@@ -299,52 +304,54 @@
       <button type="button" class="mouse-btn" id="rightBtn" aria-label="Right Click">R</button>
     </section>
 
-    <!-- Lower Trackpad / Connect Card / Passcode / Desk Calibrate -->
+    <!-- Lower Connect Card / Passcode / Desk Calibration -->
     <div class="surface-center-info">
-      <button type="button" class="mode-badge" id="modeBadge" title="Tap to switch tracking mode" style="background:none;border:0;padding:4px 10px;cursor:pointer;pointer-events:auto;">TABLE / DESK · Tap to switch</button>
-      <div id="sensorLiveDebug" style="font-family:var(--font-mono);font-size:10px;color:var(--text-muted);opacity:0.75;"></div>
+      <button type="button" class="mode-badge" id="modeBadge" title="Tap to switch mode">Table mouse</button>
+      <div id="sensorLiveDebug" style="font-family:var(--font-mono);font-size:10px;color:rgba(245,245,242,0.65);"></div>
 
       <div class="connect-card hidden" id="phoneConnectCard">
-        <h3>Connect to Your Computer</h3>
-        <p>Open <strong>MobiMouse</strong> on your computer, click <strong>Connect Phone</strong>, and scan the QR code.</p>
+        <h3>Connect to your computer</h3>
+        <p>Click <strong>Connect phone</strong> in MobiMouse on your computer, then scan the QR code.</p>
         <div class="scan-btn-wrap" id="scanWrap">
           <button type="button" class="btn btn-accent" id="qrScanBtn" style="white-space:nowrap;flex-shrink:0;">Scan QR</button>
-          <button type="button" class="btn" id="backToHubBtn" style="white-space:nowrap;flex-shrink:0;">Setup Guide</button>
+          <button type="button" class="btn btn-dark-ghost" id="backToHubBtn" style="white-space:nowrap;flex-shrink:0;">Setup guide</button>
         </div>
 
-        <p id="scanHint" class="hidden" style="margin:8px 0 0;font-size:11px;color:var(--warn);">
-          Camera scanner isn't available in this browser. Point your phone's regular Camera app at the QR code instead.
+        <p id="scanHint" class="hidden" style="margin:8px 0 0;font-size:12px;color:#E5C07B;">
+          Camera scanner is blocked in this browser. Point your phone Camera app at the QR code instead.
         </p>
 
-        <div class="browser-note">
-          <strong>Which browser works best?</strong> Use <strong>Chrome</strong> on Android or <strong>Safari</strong> on iPhone. Browsers with strict privacy settings like <strong>Brave</strong> block phone movement sensors by default, so sliding your phone on a table won't move the cursor there.
+        <div class="phone-browser-note" id="phoneBrowserNote">
+          <strong>Best in Chrome or Safari:</strong> Brave is a good privacy browser, and it turns off your phone's accelerometer and motion sensors by default. Open MobiMouse in <strong>Chrome</strong> (Android) or <strong>Safari</strong> (iPhone), then save it to your home screen as an app shortcut for daily use.
+          <a id="openChromeLink" class="chrome-jump-btn hidden" href="#">Open in Chrome</a>
         </div>
 
-        <p style="margin:10px 0 0;font-size:11px;color:var(--text-muted);line-height:1.45;">
-          <strong>Safe &amp; Private:</strong> Uses a 4-digit passcode shown only on your computer screen. Your cursor data stays on your Wi-Fi.
+        <p style="margin:10px 0 0;font-size:11px;color:#A1A6B2;line-height:1.45;">
+          Protected by the 4-digit passcode shown on your computer screen. Data stays on your Wi-Fi.
         </p>
       </div>
 
       <div class="connect-card hidden" id="pinCard">
-        <h3>Enter Desktop Passcode</h3>
-        <p>Look at your computer screen and type the 4-digit passcode shown next to the QR code.</p>
+        <h3>Enter desktop passcode</h3>
+        <p>Type the 4-digit passcode shown next to the QR code on your computer screen.</p>
         <div class="pin-row">
           <input id="pinInput" class="pin-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" placeholder="0000" aria-label="4-digit desktop passcode" />
         </div>
         <div id="pinError" class="hidden" style="margin:6px 0 0;font-size:12px;color:#E5C07B;text-align:center;"></div>
         <div class="scan-btn-wrap" style="margin-top:10px;justify-content:center;">
-          <button type="button" class="btn btn-accent" id="pinSubmitBtn" style="flex:1;">Unlock Mouse</button>
-          <button type="button" class="btn" id="pinCancelBtn">Cancel</button>
+          <button type="button" class="btn btn-accent" id="pinSubmitBtn" style="flex:1;">Unlock mouse</button>
+          <button type="button" class="btn btn-dark-ghost" id="pinCancelBtn">Cancel</button>
         </div>
       </div>
 
       <div class="desk-actions hidden" id="deskActions">
-        <button type="button" class="calibrate-btn" id="calibrateBtn">Calibrate Table Sensors</button>
-        <div id="sensorAlert" class="hidden browser-note" style="margin-top:6px;max-width:300px;">
+        <button type="button" class="calibrate-btn" id="calibrateBtn">Calibrate table sensors</button>
+        <div id="sensorAlert" class="hidden phone-browser-note" style="margin-top:6px;max-width:300px;text-align:center;">
           <div id="sensorAlertText" style="margin-bottom:8px;">Phone motion sensors are turned off in this browser.</div>
           <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-            <button type="button" class="btn btn-accent hidden" id="allowSensorsBtn" style="padding:6px 12px;font-size:12px;">Allow Sensors</button>
-            <button type="button" class="btn" id="switchTrackpadBtn" style="padding:6px 12px;font-size:12px;">Use Trackpad</button>
+            <button type="button" class="btn btn-accent btn-sm hidden" id="allowSensorsBtn">Allow sensors</button>
+            <a id="sensorChromeBtn" class="btn btn-accent btn-sm hidden" href="#">Open in Chrome</a>
+            <button type="button" class="btn btn-dark-ghost btn-sm" id="switchTrackpadBtn">Use touch mode</button>
           </div>
         </div>
       </div>
@@ -356,11 +363,11 @@
     <video id="qrVideo" playsinline muted class="qr-video"></video>
     <div class="qr-overlay">
       <div class="qr-top">
-        <span>Scan Laptop QR Code</span>
-        <button type="button" id="qrCloseBtn" class="btn" style="padding:7px 14px;">Close</button>
+        <span>Scan computer QR code</span>
+        <button type="button" id="qrCloseBtn" class="btn btn-dark-ghost btn-sm">Close</button>
       </div>
       <div class="qr-reticle"></div>
-      <div class="qr-tip">Point your camera at the QR code on your laptop screen</div>
+      <div class="qr-tip">Point your camera at the QR code on your computer screen</div>
     </div>
   </div>
 
@@ -368,53 +375,53 @@
   <aside class="settings-sheet hidden" id="settingsSheet" aria-label="Settings">
     <div class="sheet-header">
       <div style="display:flex;align-items:center;gap:10px;">
-        <button type="button" class="btn" id="settingsBackBtn" style="padding:6px 12px;">Back</button>
-        <h2>Settings</h2>
+        <button type="button" class="btn btn-sm" id="settingsBackBtn">Back</button>
+        <h2>Customize layout</h2>
       </div>
       <div style="display:flex;gap:8px;">
-        <button type="button" class="btn" id="switchViewBtn">Setup Guide</button>
-        <button type="button" class="btn btn-accent" id="closeSettingsBtn">Done</button>
+        <button type="button" class="btn btn-sm" id="switchViewBtn">Setup guide</button>
+        <button type="button" class="btn btn-accent btn-sm" id="closeSettingsBtn">Done</button>
       </div>
     </div>
 
     <div class="sheet-scroll">
-      <div class="section-title">Wallpaper &amp; Look</div>
+      <div class="section-title">Background &amp; color</div>
       <div class="setting-group">
         <div class="swatch-row" id="swatchRow">
-          <button type="button" class="swatch active" data-wp="solid:#111315" style="background:#111315" title="Matte Graphite"></button>
+          <button type="button" class="swatch active" data-wp="solid:#14161A" style="background:#14161A" title="Matte Graphite"></button>
+          <button type="button" class="swatch" data-wp="solid:#F4F4F0" style="background:#F4F4F0" title="Warm Light Paper"></button>
           <button type="button" class="swatch" data-wp="solid:#0E1726" style="background:#0E1726" title="Deep Cobalt"></button>
           <button type="button" class="swatch" data-wp="solid:#101C16" style="background:#101C16" title="Forest Slate"></button>
           <button type="button" class="swatch" data-wp="solid:#1E1614" style="background:#1E1614" title="Warm Espresso"></button>
-          <button type="button" class="swatch" data-wp="solid:#1D192B" style="background:#1D192B" title="Night Plum"></button>
-          <label class="btn" style="padding:6px 12px;font-size:12px;">
-            Upload Photo
+          <label class="btn btn-sm">
+            Upload photo
             <input type="file" id="wpUpload" accept="image/*" style="display:none" />
           </label>
-          <button type="button" class="btn hidden" id="wpClearBtn" style="padding:6px 12px;font-size:12px;">Reset</button>
+          <button type="button" class="btn btn-sm hidden" id="wpClearBtn">Reset</button>
         </div>
       </div>
 
       <div class="setting-group">
         <div class="row-between">
-          <label for="sWpDim">Wallpaper Dimming</label>
+          <label for="sWpDim">Wallpaper dimming</label>
           <span class="val" id="vWpDim">45%</span>
         </div>
         <input id="sWpDim" type="range" min="0" max="0.85" step="0.05" value="0.45" />
       </div>
 
       <div class="divider"></div>
-      <div class="section-title">Tracking</div>
+      <div class="section-title">Movement</div>
 
       <div class="setting-group">
         <div class="segmented" id="modeSegmented">
-          <button type="button" data-mode="desk" class="seg-btn active">Table / Desk</button>
-          <button type="button" data-mode="trackpad" class="seg-btn">Trackpad</button>
+          <button type="button" data-mode="desk" class="seg-btn active">Table mouse</button>
+          <button type="button" data-mode="trackpad" class="seg-btn">Finger touch</button>
         </div>
       </div>
 
       <div class="setting-group">
         <div class="row-between">
-          <label for="sSensitivity">Cursor Sensitivity</label>
+          <label for="sSensitivity">Pointer speed</label>
           <span class="val" id="vSensitivity">1.40x</span>
         </div>
         <input id="sSensitivity" type="range" min="0.4" max="3.5" step="0.05" value="1.4" />
@@ -422,7 +429,7 @@
 
       <div class="setting-group">
         <div class="row-between">
-          <label for="sScrollSpeed">Scroll Smoothness Speed</label>
+          <label for="sScrollSpeed">Scroll speed</label>
           <span class="val" id="vScrollSpeed">1.0x</span>
         </div>
         <input id="sScrollSpeed" type="range" min="0.3" max="3.0" step="0.1" value="1.0" />
@@ -430,29 +437,29 @@
 
       <div class="setting-group toggle-row">
         <div>
-          <div class="toggle-title">Natural Scroll</div>
-          <div class="toggle-sub">Content follows finger direction</div>
+          <div class="toggle-title">Natural scroll</div>
+          <div class="toggle-sub">Page follows finger direction</div>
         </div>
         <input type="checkbox" id="sNaturalScroll" class="switch" />
       </div>
 
       <div class="setting-group toggle-row">
         <div>
-          <div class="toggle-title">Invert Table X / Y</div>
-          <div class="toggle-sub">Flip cursor direction if needed</div>
+          <div class="toggle-title">Invert table X / Y</div>
+          <div class="toggle-sub">Flip direction if your phone axis is reversed</div>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <label style="font-size:12px;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="sInvertX" /> X</label>
-          <label style="font-size:12px;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="sInvertY" /> Y</label>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <label style="font-size:13px;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="sInvertX" /> X</label>
+          <label style="font-size:13px;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="sInvertY" /> Y</label>
         </div>
       </div>
 
       <div class="divider"></div>
-      <div class="section-title">Hand Size &amp; Button Ergonomics</div>
+      <div class="section-title">Hand size &amp; buttons</div>
 
       <div class="setting-group">
         <div class="row-between">
-          <label for="sBtnHeight">Button Height</label>
+          <label for="sBtnHeight">Button height</label>
           <span class="val" id="vBtnHeight">42%</span>
         </div>
         <input id="sBtnHeight" type="range" min="24" max="62" step="1" value="42" />
@@ -460,7 +467,7 @@
 
       <div class="setting-group">
         <div class="row-between">
-          <label for="sBtnOffset">Top Offset (Finger Reach)</label>
+          <label for="sBtnOffset">Top offset</label>
           <span class="val" id="vBtnOffset">12px</span>
         </div>
         <input id="sBtnOffset" type="range" min="0" max="120" step="2" value="12" />
@@ -468,18 +475,18 @@
 
       <div class="setting-group">
         <div class="row-between">
-          <label for="sScrollWidth">Scroll Wheel Width</label>
+          <label for="sScrollWidth">Scroll wheel width</label>
           <span class="val" id="vScrollWidth">18%</span>
         </div>
         <input id="sScrollWidth" type="range" min="12" max="30" step="1" value="18" />
       </div>
 
       <div class="divider"></div>
-      <div class="section-title">Protection &amp; Audio</div>
+      <div class="section-title">Protection &amp; audio</div>
 
       <div class="setting-group">
         <div class="row-between">
-          <label for="sPalm">Palm Rejection Threshold</label>
+          <label for="sPalm">Palm rejection</label>
           <span class="val" id="vPalm">40px</span>
         </div>
         <input id="sPalm" type="range" min="0" max="80" step="2" value="40" />
@@ -487,15 +494,15 @@
 
       <div class="setting-group toggle-row">
         <div>
-          <div class="toggle-title">Click &amp; Scroll Sounds</div>
-          <div class="toggle-sub">Tactile micro-switch audio</div>
+          <div class="toggle-title">Click and scroll sounds</div>
+          <div class="toggle-sub">Soft switch feedback sound</div>
         </div>
         <input type="checkbox" id="sSoundEnabled" class="switch" checked />
       </div>
 
       <div class="setting-group">
         <div class="row-between">
-          <label for="sSoundVol">Sound Volume</label>
+          <label for="sSoundVol">Sound volume</label>
           <span class="val" id="vSoundVol">70%</span>
         </div>
         <input id="sSoundVol" type="range" min="0" max="1" step="0.05" value="0.7" />
@@ -503,7 +510,7 @@
 
       <div class="setting-group toggle-row">
         <div>
-          <div class="toggle-title">Hold-to-Open Corner Settings</div>
+          <div class="toggle-title">Hold to open settings</div>
           <div class="toggle-sub">Prevents accidental corner taps</div>
         </div>
         <input type="checkbox" id="sHoldGuard" class="switch" checked />
@@ -511,8 +518,8 @@
 
       <div class="setting-group toggle-row">
         <div>
-          <div class="toggle-title">Haptic Vibration</div>
-          <div class="toggle-sub">Subtle pulse on clicks</div>
+          <div class="toggle-title">Haptic vibration</div>
+          <div class="toggle-sub">Light pulse on clicks</div>
         </div>
         <input type="checkbox" id="sHaptics" class="switch" checked />
       </div>
@@ -520,12 +527,12 @@
       <div class="divider"></div>
       <div class="section-title">Connection</div>
       <div class="setting-group">
-        <button type="button" class="btn btn-accent" id="settingsScanBtn" style="width:100%;margin-top:0;">Scan QR Code</button>
-        <div class="connect-row hidden" style="margin-top:0;display:none">
+        <button type="button" class="btn btn-accent" id="settingsScanBtn" style="width:100%;">Scan QR code</button>
+        <div class="connect-row hidden" style="display:none">
           <input id="phoneHostInput" class="text-input" type="text" placeholder="192.168.1.7" />
           <button type="button" class="btn btn-accent" id="phoneConnectBtn">Connect</button>
         </div>
-        <button type="button" class="btn hidden" id="disconnectBtn" style="margin-top:6px;border-color:var(--err);color:var(--err);">Disconnect from Laptop</button>
+        <button type="button" class="btn btn-danger hidden" id="disconnectBtn" style="margin-top:6px;">Disconnect from computer</button>
       </div>
     </div>
   </aside>
