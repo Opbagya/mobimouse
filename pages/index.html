@@ -38,14 +38,19 @@
 
     <!-- Shown automatically on Mac when Accessibility permission needs to be switched on -->
     <div id="homePermBanner" class="home-perm-banner hidden" role="status">
+      <div class="home-perm-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><circle cx="12" cy="16.5" r="0.6" fill="currentColor"/></svg>
+      </div>
       <div class="home-perm-copy">
-        <strong>Allow cursor control on this Mac</strong>
-        <p>macOS blocks cursor movement after installing or updating an app until Accessibility is turned on. Open Accessibility settings and enable <strong>MobiMouse</strong> (if it already looks on, turn it off and back on once).</p>
-        <div id="homeTestMsg" class="home-perm-status"></div>
+        <div class="home-perm-title">Allow cursor control on this Mac</div>
+        <p>Open Accessibility Settings and switch <strong>MobiMouse</strong> on so your phone can move the pointer. If it already looks on, turn it off and back on once.</p>
+        <div class="home-perm-meta">
+          <button type="button" class="btn-text-link" id="homeTestBtn">Test cursor</button>
+          <span id="homeTestMsg" class="home-perm-status"></span>
+        </div>
       </div>
       <div class="home-perm-actions">
-        <button type="button" class="btn btn-accent btn-sm" id="homePermBtn">Open Accessibility Settings</button>
-        <button type="button" class="btn btn-sm" id="homeTestBtn">Test cursor</button>
+        <button type="button" class="btn btn-accent btn-sm" id="homePermBtn">Open Accessibility</button>
       </div>
     </div>
 
