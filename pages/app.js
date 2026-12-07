@@ -645,6 +645,10 @@ let wasLive = false;
 let signalHeartbeat = null;
 let authUnlocked = false;
 let pendingPin = '';
+let lastSignalTs = Date.now();
+let lastDcPongTs = Date.now();
+let wakeProbeTimer = null;
+let iceDropTimer = null;
 
 function getSavedPin(sid) {
   try { return sid ? (sessionStorage.getItem('mm_pin_' + sid) || '') : ''; } catch { return ''; }
@@ -748,6 +752,7 @@ function handleIncomingText(txt) {
       setTimeout(() => { try { pinInput.focus(); } catch {} }, 80);
     } else if (msg.type === 'auth_ok') {
       authUnlocked = true;
+      lastDcPongTs = Date.now();
       if (pendingPin) saveVerifiedPin(sessionToken, pendingPin);
       pendingPin = '';
       pinCard.classList.add('hidden');
@@ -791,6 +796,7 @@ function handleIncomingText(txt) {
         syncVolumeDial(msg.volume, !!msg.muted);
       }
     } else if (msg.type === 'pong') {
+      lastDcPongTs = Date.now();
       const rtt = Math.max(1, Math.round(performance.now() - msg.t));
       latencyText.textContent = `${rtt}ms`;
     }
@@ -851,34 +857,37 @@ function markOffline(hint) {
   if (hint) showConnectHint(hint);
 }
 
-// The laptop went away (sleep, Wi-Fi blip, app restart). Try to reconnect
-// quietly a few times with the token we already have, so the user does not
-// have to scan again when the laptop comes back.
+// The laptop went away (sleep, Wi-Fi blip, app restart) or phone woke from sleep.
+// Try to reconnect quietly with exponential backoff while keeping mouse view ready,
+// so the user never has to re-scan or lose calibration on brief screen locks.
 function scheduleReconnect() {
   if (manualDisconnect || !sessionToken) return;
-  // Retry a session that was working a few times after a drop. A cold start
-  // with an old saved token only gets two quick tries, so a laptop that was
-  // restarted does not leave the phone spinning.
-  const limit = wasLive ? 3 : 2;
+  const limit = wasLive ? 6 : 2;
   if (reconnectAttempts >= limit) {
     reconnectAttempts = 0;
+    wasLive = false;
+    clearVerifiedPin(sessionToken);
     localStorage.removeItem('mobimouse_session');
     sessionToken = '';
     markOffline('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
     return;
   }
+  const delays = [500, 1000, 1800, 2800, 4000, 5000];
+  const wait = delays[Math.min(reconnectAttempts, delays.length - 1)];
   reconnectAttempts += 1;
   setStatus('linking', reconnectAttempts === 1 ? 'Reconnecting' : `Reconnecting (${reconnectAttempts}/${limit})`, '--ms');
   clearTimeout(reconnectTimer);
   reconnectTimer = setTimeout(() => {
     if (!manualDisconnect && sessionToken && !isTransportOpen()) connectWebRTC(sessionToken);
-  }, 800);
+  }, wait);
 }
 
 function closeAllTransports() {
   closingOnPurpose = true;
   clearTimeout(reconnectTimer);
   clearTimeout(connectTimer);
+  clearTimeout(wakeProbeTimer);
+  clearTimeout(iceDropTimer);
   clearInterval(signalHeartbeat);
   signalHeartbeat = null;
   pendingCandidates = [];
@@ -931,15 +940,37 @@ function connectWebRTC(sid) {
   let offered = false;
   let peerReady = false;
 
-  const fail = (hint) => {
-    dbg('fail called', hint);
+  const hardFail = (hint) => {
+    dbg('hardFail called', hint);
     if (rtcPc && rtcPc !== pc) return;
+    closingOnPurpose = true;
     markOffline(hint);
-    // A DataChannel can stay "open" for ~15 s after the laptop is gone. Drop
-    // it now so its late failure cannot overwrite the message the user needs.
     try { if (pc) pc.close(); } catch {}
     if (rtcPc === pc) { rtcPc = null; rtcDc = null; }
     try { socket.close(); } catch {}
+    closingOnPurpose = false;
+  };
+
+  const softDrop = (reason) => {
+    dbg('softDrop', reason);
+    if (closingOnPurpose || manualDisconnect) return;
+    if (rtcPc && rtcPc !== pc) return;
+    closingOnPurpose = true;
+    clearTimeout(connectTimer);
+    clearTimeout(iceDropTimer);
+    clearInterval(heartbeat);
+    if (signalHeartbeat === heartbeat) signalHeartbeat = null;
+    try { if (pc) pc.close(); } catch {}
+    if (rtcPc === pc) { rtcPc = null; rtcDc = null; }
+    try { socket.close(); } catch {}
+    if (sigWs === socket) sigWs = null;
+    closingOnPurpose = false;
+    authUnlocked = false;
+    if (wasLive && sessionToken) {
+      scheduleReconnect();
+    } else {
+      hardFail(reason);
+    }
   };
 
   function ensurePeer() {
@@ -958,10 +989,13 @@ function connectWebRTC(sid) {
     dc.onopen = () => {
       dbg('datachannel open');
       clearTimeout(connectTimer);
+      clearTimeout(iceDropTimer);
+      clearTimeout(wakeProbeTimer);
       clearConnectHint();
       manualDisconnect = false;
       reconnectAttempts = 0;
       wasLive = true;
+      lastDcPongTs = Date.now();
       authUnlocked = false;
       setStatus('linking', 'Passcode', '--ms');
       phoneConnectCard.classList.add('hidden');
@@ -973,7 +1007,7 @@ function connectWebRTC(sid) {
     };
 
     dc.onclose = () => {
-      if (!closingOnPurpose) scheduleReconnect();
+      if (!closingOnPurpose) softDrop('Connection closed.');
     };
 
     pc.onicecandidate = (ev) => {
@@ -982,11 +1016,29 @@ function connectWebRTC(sid) {
       }
     };
 
+    pc.oniceconnectionstatechange = () => {
+      if (!pc) return;
+      const st = pc.iceConnectionState;
+      dbg('ice state', st);
+      if (st === 'connected' || st === 'completed') {
+        clearTimeout(iceDropTimer);
+      } else if (st === 'disconnected') {
+        clearTimeout(iceDropTimer);
+        iceDropTimer = setTimeout(() => {
+          if (pc && (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed')) {
+            softDrop('Connection interrupted.');
+          }
+        }, 1200);
+      } else if (st === 'failed') {
+        softDrop('Could not reach your laptop. Trying again.');
+      }
+    };
+
     pc.onconnectionstatechange = () => {
       if (!pc) return;
       dbg('pc', pc.connectionState, 'ice', pc.iceConnectionState);
       if (pc.connectionState === 'failed') {
-        fail('Could not reach your laptop. Make sure both devices are on the same Wi-Fi and scan again.');
+        softDrop('Could not reach your laptop. Make sure both devices are on the same Wi-Fi and scan again.');
       }
     };
 
@@ -1005,7 +1057,7 @@ function connectWebRTC(sid) {
         socket.send(JSON.stringify({ type: 'offer', sdp: offer.sdp }));
       }
     } catch {
-      fail('Could not start the connection. Tap Scan and try again.');
+      softDrop('Could not start the connection. Tap Scan and try again.');
     }
   }
 
@@ -1020,14 +1072,14 @@ function connectWebRTC(sid) {
 
   if (DEBUG) window.__mm = () => ({ pc, dc: rtcDc && rtcDc.readyState, ice: pc && pc.iceConnectionState });
 
-  let lastSignal = Date.now();
+  lastSignalTs = Date.now();
   const heartbeat = setInterval(() => {
     if (socket.readyState !== WebSocket.OPEN) return;
-    // The relay answers every ping, so 7 s of silence means the laptop or
-    // its signaling link is gone. Do not wait for ICE to notice.
-    if (Date.now() - lastSignal > 7000) {
+    // Ignore timer pauses while phone screen is locked/backgrounded; wake probe checks liveness on resume
+    if (document.visibilityState === 'hidden') return;
+    if (Date.now() - lastSignalTs > 10500) {
       clearInterval(heartbeat);
-      if (!manualDisconnect) fail('Laptop disconnected. Trying to reconnect…');
+      if (!manualDisconnect) softDrop('Connection timed out.');
       return;
     }
     try { socket.send(JSON.stringify({ type: 'ping' })); } catch {}
@@ -1036,12 +1088,12 @@ function connectWebRTC(sid) {
 
   socket.onopen = () => {
     dbg('signal open');
-    lastSignal = Date.now();
+    lastSignalTs = Date.now();
     setStatus('linking', 'Linking', '--ms');
   };
 
   socket.onmessage = async (ev) => {
-    lastSignal = Date.now();
+    lastSignalTs = Date.now();
     dbg('signal <-', (() => { try { return JSON.parse(ev.data).type; } catch { return '?'; } })());
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
@@ -1053,14 +1105,13 @@ function connectWebRTC(sid) {
         clearConnectHint();
         sendOffer();
       } else {
-        showConnectHint('Looking for your laptop… open MobiMouse on it if it is not running.');
+        if (!wasLive) {
+          showConnectHint('Looking for your laptop… open MobiMouse on it if it is not running.');
+        }
         clearTimeout(connectTimer);
-        // On a retry the laptop had already been connected: if it is not back
-        // in the room almost immediately, it was restarted (new session) and
-        // the phone needs a fresh QR. Do not leave the user waiting.
-        const waitMs = wasLive ? 1200 : 4000;
+        const waitMs = wasLive ? 3500 : 5000;
         connectTimer = setTimeout(() => {
-          if (!isTransportOpen()) fail('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
+          if (!isTransportOpen()) softDrop('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
         }, waitMs);
       }
     } else if (msg.type === 'peer-joined') {
@@ -1078,7 +1129,7 @@ function connectWebRTC(sid) {
         }
         pendingCandidates = [];
       } catch {
-        fail('Connection handshake failed. Scan the QR code again.');
+        softDrop('Connection handshake failed. Scan the QR code again.');
       }
     } else if (msg.type === 'candidate' && msg.candidate) {
       if (pc && answerSet) {
@@ -1091,24 +1142,23 @@ function connectWebRTC(sid) {
       reconnectAttempts = 0;
       wasLive = false;
       clearTimeout(reconnectTimer);
+      clearVerifiedPin(sessionToken);
       localStorage.removeItem('mobimouse_session');
       sessionToken = '';
-      fail('Disconnected from laptop. Scan the QR code to reconnect.');
+      hardFail('Disconnected from laptop. Scan the QR code to reconnect.');
     } else if (msg.type === 'peer-left' || msg.type === 'bye') {
       dbg('peer-left/bye');
-      fail('Laptop disconnected. Trying to reconnect…');
+      softDrop('Laptop disconnected. Trying to reconnect…');
     }
   };
 
   socket.onerror = () => {
-    if (!isTransportOpen()) fail('Could not reach the connection service.');
+    if (!isTransportOpen()) softDrop('Could not reach the connection service.');
   };
 
   socket.onclose = () => {
     clearInterval(heartbeat);
     if (signalHeartbeat === heartbeat) signalHeartbeat = null;
-    // Always ask to reconnect: the data channel may still look open even
-    // though the signaling link -- the only way back -- is gone.
     if (!closingOnPurpose && !manualDisconnect) scheduleReconnect();
   };
 
@@ -1118,9 +1168,9 @@ function connectWebRTC(sid) {
   }, 1200);
   connectTimer = setTimeout(() => {
     if (!isTransportOpen()) {
-      fail('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
+      softDrop('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
     }
-  }, 9000);
+  }, 11000);
 }
 
 // Direct LAN WebSocket (only used from Settings → Manual connection, or when
@@ -1173,18 +1223,47 @@ phoneConnectBtn.addEventListener('click', () => {
   connectToHost(phoneHostInput.value);
 });
 
-// iOS and Android freeze a backgrounded tab and often kill its sockets. When
-// the user comes back (unlock, app switch), rebuild the link immediately
-// instead of waiting for ICE to time out.
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
+// When a phone locks/sleeps and turns back on, sockets or ICE channels often stay
+// marked "open" even though the network path is dead. Reset silence timers, send an
+// active ping probe, and rebuild WebRTC cleanly if live transport does not answer fast.
+function verifyOrRestoreConnection() {
   if (!sessionToken || manualDisconnect) return;
+  lastSignalTs = Date.now();
   const s = sigWs;
-  if (s && s.readyState === WebSocket.OPEN && isTransportOpen()) return;
+  const sigOpen = s && s.readyState === WebSocket.OPEN;
+  if (sigOpen && isTransportOpen()) {
+    const probeSentAt = Date.now();
+    try { s.send(JSON.stringify({ type: 'ping' })); } catch {}
+    sendControl({ type: 'ping', t: performance.now() });
+    clearTimeout(wakeProbeTimer);
+    wakeProbeTimer = setTimeout(() => {
+      if (manualDisconnect || !sessionToken) return;
+      const aliveDc = lastDcPongTs >= probeSentAt && isTransportOpen();
+      const aliveSig = lastSignalTs >= probeSentAt && sigWs && sigWs.readyState === WebSocket.OPEN;
+      if (!aliveDc || !aliveSig) {
+        reconnectAttempts = 0;
+        clearTimeout(reconnectTimer);
+        connectWebRTC(sessionToken);
+      }
+    }, 1500);
+    return;
+  }
   if (s && s.readyState === WebSocket.CONNECTING) return;
   reconnectAttempts = 0;
   clearTimeout(reconnectTimer);
   connectWebRTC(sessionToken);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    verifyOrRestoreConnection();
+  }
+});
+window.addEventListener('pageshow', () => {
+  if (document.visibilityState === 'visible') verifyOrRestoreConnection();
+});
+window.addEventListener('online', () => {
+  if (document.visibilityState === 'visible') verifyOrRestoreConnection();
 });
 
 disconnectBtn.addEventListener('click', () => {
@@ -1342,6 +1421,12 @@ if (sessionToken && isMobile) {
 
 setInterval(() => {
   if (isTransportOpen()) {
+    if (document.visibilityState === 'visible' && authUnlocked && Date.now() - lastDcPongTs > 7000) {
+      reconnectAttempts = 0;
+      clearTimeout(reconnectTimer);
+      if (sessionToken && !manualDisconnect) connectWebRTC(sessionToken);
+      return;
+    }
     sendControl({ type: 'ping', t: performance.now() });
   }
 }, 2000);
