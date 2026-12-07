@@ -29,62 +29,82 @@ impl MouseBtn {
     }
 }
 
+/// macOS Accessibility permission ("control this computer").
+///
+/// We deliberately use the CoreGraphics preflight/request pair instead of
+/// `AXIsProcessTrustedWithOptions`. That older call needs a hand-built
+/// CoreFoundation dictionary and, when the app is not trusted yet, it crashed
+/// inside HIServices (`EXC_BAD_ACCESS` in `CFGetTypeID`) — which meant a fresh
+/// install died before it could serve a single request. These two functions
+/// take no arguments, so there is nothing to get wrong, and they are safe to
+/// call from any thread.
 #[cfg(target_os = "macos")]
-fn prompt_macos_accessibility() {
-    use std::ffi::c_void;
-    #[link(name = "ApplicationServices", kind = "framework")]
+mod macos_access {
+    #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
-        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+        fn CGPreflightPostEventAccess() -> bool;
+        fn CGRequestPostEventAccess() -> bool;
     }
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        static kCFBooleanTrue: *const c_void;
-        fn CFDictionaryCreate(
-            allocator: *const c_void,
-            keys: *const *const c_void,
-            values: *const *const c_void,
-            num_values: isize,
-            key_callbacks: *const c_void,
-            value_callbacks: *const c_void,
-        ) -> *const c_void;
-        fn CFRelease(cf: *const c_void);
-        fn CFStringCreateWithCString(
-            alloc: *const c_void,
-            c_str: *const i8,
-            encoding: u32,
-        ) -> *const c_void;
+
+    /// Is MobiMouse already allowed to move the cursor? Never shows UI.
+    pub fn granted() -> bool {
+        unsafe { CGPreflightPostEventAccess() }
     }
-    unsafe {
-        let key = CFStringCreateWithCString(
-            std::ptr::null(),
-            b"AXTrustedCheckOptionPrompt\0".as_ptr() as *const i8,
-            0x08000100, // kCFStringEncodingUTF8
-        );
-        let keys = [key];
-        let values = [kCFBooleanTrue];
-        let dict = CFDictionaryCreate(
-            std::ptr::null(),
-            keys.as_ptr(),
-            values.as_ptr(),
-            1,
-            std::ptr::null(),
-            std::ptr::null(),
-        );
-        let trusted = AXIsProcessTrustedWithOptions(dict);
-        if !trusted {
-            eprintln!("[mouse] Waiting for macOS Accessibility permission in System Settings...");
-        }
-        CFRelease(dict);
-        CFRelease(key);
+
+    /// Ask macOS once. The first call shows the system "MobiMouse would like to
+    /// control this computer" dialog; later calls just report the answer.
+    /// Must run on the main thread so the prompt is attached to the app.
+    pub fn request() -> bool {
+        unsafe { CGRequestPostEventAccess() }
+    }
+
+    pub fn open_settings() {
+        let _ = std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .spawn();
     }
 }
+
+/// True when this laptop will actually accept cursor commands.
+#[cfg(target_os = "macos")]
+pub fn macos_access_granted() -> bool {
+    macos_access::granted()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn macos_access_granted() -> bool {
+    true
+}
+
+/// Trigger the one-time macOS permission prompt (main thread only).
+#[cfg(target_os = "macos")]
+pub fn request_macos_access() -> bool {
+    macos_access::request()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn request_macos_access() -> bool {
+    true
+}
+
+#[cfg(target_os = "macos")]
+pub fn open_macos_access_settings() {
+    macos_access::open_settings();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn open_macos_access_settings() {}
 
 pub fn spawn_mouse_thread() -> Sender<MouseCommand> {
     let (tx, rx) = mpsc::channel::<MouseCommand>();
 
     thread::spawn(move || {
-        #[cfg(target_os = "macos")]
-        prompt_macos_accessibility();
+        if !macos_access_granted() {
+            eprintln!(
+                "[mouse] Accessibility is off — allow MobiMouse in System Settings → \
+                 Privacy & Security → Accessibility, then reconnect the phone."
+            );
+        }
 
         let mut enigo_opt = Enigo::new(&Settings::default()).ok();
         let mut rem_x: f64 = 0.0;

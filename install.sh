@@ -59,7 +59,6 @@ EOF
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" 2>/dev/null || true
   touch "$APP_DIR"
   mdimport "$APP_DIR" 2>/dev/null || true
-  killall Dock 2>/dev/null || true
 
   # Enable Auto-Start on Login via LaunchAgent
   mkdir -p "$HOME/Library/LaunchAgents"
@@ -76,15 +75,30 @@ EOF
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <!-- Stay in the desktop session so macOS can show its permission prompt. -->
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <!-- If anything ever goes wrong, restart at most every 10s instead of
+       flooding the screen with crash dialogs. -->
+  <key>ThrottleInterval</key><integer>10</integer>
 </dict>
 </plist>
 EOF
   launchctl unload "$PLIST_AGENT" 2>/dev/null || true
   launchctl load "$PLIST_AGENT" 2>/dev/null || true
 
+  # Wait for the receiver, then show the Connect window.
+  i=0
+  while [ "$i" -lt 40 ]; do
+    if curl -fsS -m 1 "http://127.0.0.1:8787/api/info" >/dev/null 2>&1; then break; fi
+    i=$((i + 1))
+    sleep 0.25
+  done
+  open "http://127.0.0.1:8787/connect" 2>/dev/null || true
+
   echo ""
-  echo "MobiMouse installed to Spotlight (/Applications/MobiMouse.app) and set to auto-start on login!"
-  exec "$APP_DIR/Contents/MacOS/mobimouse"
+  echo "MobiMouse is installed and running."
+  echo "Open MobiMouse from Spotlight any time to show the QR code."
+  echo "If macOS asks for Accessibility, allow it so the cursor can move."
 else
   if ! command -v cargo >/dev/null 2>&1; then
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y

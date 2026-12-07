@@ -206,27 +206,23 @@ document.querySelectorAll('[data-os]').forEach((btn) => {
 
 async function openDesktopQrModal() {
   desktopQrModal.classList.remove('hidden');
-  desktopQrBody.innerHTML = '<p style="font-size:13px;color:var(--text-muted);margin:8px 0;">Loading QR code from local receiver...</p>';
+  desktopQrBody.innerHTML = '<p style="font-size:13px;color:var(--text-muted);margin:8px 0;">Looking for MobiMouse on this laptop...</p>';
   try {
     const res = await fetch('http://127.0.0.1:8787/api/info', { mode: 'cors' });
     if (!res.ok) throw new Error();
     const info = await res.json();
-    const statusHtml = info.connected_phones > 0
-      ? '<div id="modalConnBanner" style="margin-top:10px;padding:9px 12px;border-radius:10px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-size:12px;font-weight:600;">Phone Connected — You can minimize this window</div>'
-      : '<div id="modalConnBanner" style="margin-top:10px;font-size:12px;color:var(--text-muted);">Waiting for phone scan...</div>';
+    const live = info.connected_phones > 0;
     desktopQrBody.innerHTML = `
-      <div style="background:#F5F5F2;border-radius:14px;padding:12px;display:inline-block;margin:8px 0;">
-        <img src="http://127.0.0.1:8787/api/qr.svg" width="190" height="190" alt="QR Code" style="display:block;" />
-      </div>
-      <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-top:6px;">Laptop IP: ${info.lan_ip}</div>
-      ${statusHtml}
-      <button type="button" id="modalDisconnectBtn" style="margin-top:10px;width:100%;padding:9px 12px;border-radius:10px;background:transparent;border:1px solid var(--err);color:var(--err);font-size:12px;font-weight:600;cursor:pointer;">Disconnect Phone</button>
+      <p style="font-size:13px;color:var(--text-muted);margin:8px 0 12px;line-height:1.5;">The QR code is in the <strong>MobiMouse</strong> window on this laptop. Press <strong>Connect Phone</strong> there, then scan the code with your phone.</p>
+      <div id="modalConnBanner" style="margin-top:4px;padding:9px 12px;border-radius:10px;${live
+        ? 'background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-weight:600;'
+        : 'background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-muted);'}font-size:12px;">${live
+        ? 'Phone Connected — you can close this window'
+        : 'Waiting for phone scan...'}</div>
+      <button type="button" class="btn btn-accent" id="openLocalBtn" style="width:100%;margin-top:12px;">Open MobiMouse Window</button>
     `;
-    const modalDisconnectBtn = document.getElementById('modalDisconnectBtn');
-    modalDisconnectBtn.addEventListener('click', async () => {
-      modalDisconnectBtn.textContent = 'Disconnected';
-      try { await fetch('http://127.0.0.1:8787/api/disconnect', { method: 'POST', mode: 'cors' }); } catch {}
-      setTimeout(() => { modalDisconnectBtn.textContent = 'Disconnect Phone'; }, 1500);
+    document.getElementById('openLocalBtn').addEventListener('click', () => {
+      window.open('http://127.0.0.1:8787/connect', '_blank', 'noopener');
     });
     const pollModal = setInterval(async () => {
       if (desktopQrModal.classList.contains('hidden')) { clearInterval(pollModal); return; }
@@ -234,15 +230,16 @@ async function openDesktopQrModal() {
         const r = await fetch('http://127.0.0.1:8787/api/info', { mode: 'cors' });
         const d = await r.json();
         const b = document.getElementById('modalConnBanner');
-        if (b && d.connected_phones > 0) {
-          b.style.cssText = 'margin-top:10px;padding:9px 12px;border-radius:10px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-size:12px;font-weight:600;';
-          b.textContent = 'Phone Connected — You can minimize this window';
-        } else if (b && d.connected_phones === 0) {
-          b.style.cssText = 'margin-top:10px;font-size:12px;color:var(--text-muted);';
+        if (!b) { clearInterval(pollModal); return; }
+        if (d.connected_phones > 0) {
+          b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-weight:600;font-size:12px;';
+          b.textContent = 'Phone Connected — you can close this window';
+        } else {
+          b.style.cssText = 'margin-top:4px;padding:9px 12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-muted);font-size:12px;';
           b.textContent = 'Waiting for phone scan...';
         }
       } catch {}
-    }, 1000);
+    }, 1500);
   } catch {
     desktopQrBody.innerHTML = `
       <p style="font-size:13px;color:var(--text-muted);margin:8px 0 14px;line-height:1.5;">The QR code is shown in the <strong>MobiMouse</strong> window on this laptop. If you closed it, open it again.</p>

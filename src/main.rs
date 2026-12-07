@@ -16,7 +16,10 @@ use axum::{
     Json, Router,
 };
 use config::{load_settings, save_settings, AppSettings, SharedSettings};
-use mouse::{spawn_mouse_thread, MouseBtn, MouseCommand};
+use mouse::{
+    macos_access_granted, open_macos_access_settings, request_macos_access, spawn_mouse_thread,
+    MouseBtn, MouseCommand,
+};
 use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
@@ -62,11 +65,25 @@ struct ServerInfo {
     https_url: String,
     connected_phones: usize,
     os: &'static str,
+    accessibility_ok: bool,
 }
 
 #[derive(Deserialize)]
 struct QrQuery {
     mode: Option<String>,
+    s: Option<String>,
+}
+
+/// The pairing token. Everything that can move the cursor, reveal the QR or
+/// drop the current phone requires it, so another device on the same Wi-Fi
+/// cannot take over just by finding the laptop's IP.
+fn token_ok(state: &AppState, token: Option<&str>) -> bool {
+    token == Some(state.session_id.as_str())
+}
+
+#[derive(Deserialize)]
+struct TokenQuery {
+    s: Option<String>,
 }
 
 #[tokio::main]
@@ -87,6 +104,20 @@ async fn main() {
     }
 
     let lan_ip = local_ip_address::local_ip().ok();
+
+    // Ask for the Accessibility permission right here on the main thread.
+    // Doing it on a worker thread used to crash the process on first launch,
+    // before the receiver was even listening.
+    if !macos_access_granted() {
+        let _ = request_macos_access();
+        if !macos_access_granted() {
+            eprintln!(
+                "[mouse] Waiting for Accessibility permission. Allow MobiMouse in \
+                 System Settings → Privacy & Security → Accessibility."
+            );
+        }
+    }
+
     let settings = Arc::new(RwLock::new(load_settings()));
     let mouse_tx = spawn_mouse_thread();
     let (broadcast_tx, _) = broadcast::channel::<String>(64);
@@ -129,6 +160,7 @@ async fn main() {
         .route("/api/info", get(api_info))
         .route("/api/qr.svg", get(api_qr))
         .route("/api/disconnect", axum::routing::post(api_disconnect))
+        .route("/api/access", axum::routing::post(api_access))
         .route("/ws", get(ws_handler))
         .layer(
             // Only the MobiMouse web app may read responses from this laptop.
@@ -211,18 +243,33 @@ async fn main() {
     }
 
     let http_addr = SocketAddr::from(([0, 0, 0, 0], HTTP_PORT));
-    let listener = tokio::net::TcpListener::bind(http_addr)
-        .await
-        .expect("Failed to bind HTTP port 8787");
-    axum::serve(listener, app).await.expect("HTTP server failed");
+    // Never panic here: a panic would make macOS show "mobimouse quit
+    // unexpectedly" and launchd would restart it in a loop. If the port is
+    // taken, another copy is already running — just show its window.
+    let listener = match tokio::net::TcpListener::bind(http_addr).await {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!("[server] cannot listen on {http_addr}: {e}");
+            if !no_open {
+                let _ = open::that(format!("http://127.0.0.1:{HTTP_PORT}/connect"));
+            }
+            return;
+        }
+    };
+    if let Err(e) = axum::serve(listener, app).await {
+        eprintln!("[server] stopped: {e}");
+    }
 }
 
 async fn serve_index() -> Html<&'static str> {
     Html(INDEX_HTML)
 }
 
-async fn serve_connect() -> Html<&'static str> {
-    Html(r#"<!DOCTYPE html>
+async fn serve_connect(State(state): State<AppState>) -> Html<String> {
+    Html(CONNECT_HTML.replace("__TOKEN__", &state.session_id))
+}
+
+const CONNECT_HTML: &str = r#"<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -252,17 +299,28 @@ async fn serve_connect() -> Html<&'static str> {
 
     <div id="pairing" style="display:none">
       <p style="margin:14px 0 12px;font-size:13px;color:#939AA6;">Scan this QR code with your phone camera, or tap <strong>Scan QR</strong> inside the MobiMouse app.</p>
-      <div class="qr"><img src="/api/qr.svg" alt="QR Code"></div>
+      <div class="qr"><img src="/api/qr.svg?s=__TOKEN__" alt="QR Code"></div>
       <div><span class="pill"><span class="dot" id="dot"></span><span id="status">Waiting for phone...</span></span></div>
       <div id="connectedBanner" style="display:none;margin-top:14px;padding:10px 14px;border-radius:12px;background:rgba(47,208,122,0.12);border:1px solid #2FD07A;color:#2FD07A;font-size:13px;font-weight:600;">Phone Connected — You can minimize this window</div>
       <button id="disconnectBtn" type="button" style="display:none;margin-top:12px;width:100%;padding:10px 14px;border-radius:12px;background:transparent;border:1px solid #FF5A5F;color:#FF5A5F;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;">Disconnect Phone</button>
     </div>
 
     <div class="ip" id="ip"></div>
+    <div id="permBanner" style="display:none;margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(255,90,31,0.12);border:1px solid #FF5A1F;text-align:left;">
+      <div style="font-size:13px;font-weight:700;color:#FF8A5C;margin-bottom:4px;">One more step: allow cursor control</div>
+      <div style="font-size:12px;color:#C7CCD4;line-height:1.45;margin-bottom:10px;">macOS blocks apps from moving the pointer until you allow them. Turn on <strong>MobiMouse</strong> under System Settings → Privacy &amp; Security → Accessibility. This is only used to move your cursor locally.</div>
+      <button id="permBtn" type="button" style="width:100%;padding:10px 14px;border-radius:10px;border:0;background:#FF5A1F;color:#fff;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;">Open Accessibility Settings</button>
+    </div>
     <div style="margin-top:10px;font-size:11px;color:#6B7280;line-height:1.45;">If macOS asks whether to allow incoming connections, click <strong>Allow</strong>.</div>
   </div>
   <script>
     const pairing=document.getElementById('pairing'),connectBtn=document.getElementById('connectBtn'),intro=document.getElementById('intro');
+    const permBanner=document.getElementById('permBanner');
+    let permPoll=null;
+    function setPerm(ok){
+      permBanner.style.display = ok ? 'none' : 'block';
+      if(ok && permPoll){clearInterval(permPoll);permPoll=null;}
+    }
     function showPairing(){
       connectBtn.style.display='none';intro.style.display='none';pairing.style.display='block';
     }
@@ -273,19 +331,30 @@ async fn serve_connect() -> Html<&'static str> {
     }
     connectBtn.addEventListener('click',()=>{showPairing();document.getElementById('status').textContent='Waiting for phone...';});
     document.getElementById('disconnectBtn').addEventListener('click',()=>{
-      fetch('/api/disconnect',{method:'POST'}).catch(()=>{});
+      fetch('/api/disconnect?s=__TOKEN__',{method:'POST'}).catch(()=>{});
       setConn(0);
     });
     fetch('/api/info').then(r=>r.json()).then(d=>{
       document.getElementById('ip').textContent = 'Laptop IP: ' + d.lan_ip;
       setConn(d.connected_phones);
+      setPerm(d.accessibility_ok !== false);
+    }).catch(()=>{});
+    document.getElementById('permBtn').addEventListener('click',()=>{
+      fetch('/api/access?s=__TOKEN__',{method:'POST'}).catch(()=>{});
+      if(!permPoll){
+        let tries=0;
+        permPoll=setInterval(()=>{
+          tries++;
+          fetch('/api/info').then(r=>r.json()).then(d=>setPerm(d.accessibility_ok !== false)).catch(()=>{});
+          if(tries>20){clearInterval(permPoll);permPoll=null;}
+        },2000);
+      }
     });
-    const ws=new WebSocket('ws://'+location.host+'/ws');
+    const ws=new WebSocket('ws://'+location.host+'/ws?s=__TOKEN__');
     ws.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.connected_phones!==undefined)setConn(m.connected_phones);}catch{}};
   </script>
 </body>
-</html>"#)
-}
+</html>"#;
 
 async fn serve_trust() -> Html<&'static str> {
     Html("<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><style>body{background:#111315;color:#F5F5F2;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}a{color:#FF5A1F;font-weight:600}</style></head><body><div><h2>Laptop Trusted</h2><p>You can close this tab and return to MobiMouse.</p></div></body></html>")
@@ -365,15 +434,41 @@ async fn api_info(State(state): State<AppState>) -> Json<ServerInfo> {
         https_url: format!("https://{ip_str}:{HTTPS_PORT}"),
         connected_phones: state.connected_phones.load(Ordering::Relaxed),
         os: std::env::consts::OS,
+        accessibility_ok: macos_access_granted(),
     })
 }
 
-async fn api_disconnect(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let _ = state.disconnect_tx.send(());
-    Json(serde_json::json!({ "ok": true }))
+/// Ask again for the cursor permission and, if it is still off, open the
+/// exact System Settings pane. Called by the local Connect page.
+async fn api_access(
+    State(state): State<AppState>,
+    Query(q): Query<TokenQuery>,
+) -> Response {
+    if !token_ok(&state, q.s.as_deref()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let granted = request_macos_access();
+    if !granted {
+        open_macos_access_settings();
+    }
+    Json(serde_json::json!({ "ok": true, "accessibility_ok": granted })).into_response()
 }
 
-async fn api_qr(State(state): State<AppState>, Query(_q): Query<QrQuery>) -> Response {
+async fn api_disconnect(
+    State(state): State<AppState>,
+    Query(q): Query<TokenQuery>,
+) -> Response {
+    if !token_ok(&state, q.s.as_deref()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let _ = state.disconnect_tx.send(());
+    Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+async fn api_qr(State(state): State<AppState>, Query(q): Query<QrQuery>) -> Response {
+    if !token_ok(&state, q.s.as_deref()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let ip_str = state
         .lan_ip
         .map(|ip| ip.to_string())
@@ -400,8 +495,12 @@ async fn api_qr(State(state): State<AppState>, Query(_q): Query<QrQuery>) -> Res
 async fn ws_handler(
     ws: WebSocketUpgrade,
     headers: axum::http::HeaderMap,
+    Query(q): Query<TokenQuery>,
     State(state): State<AppState>,
 ) -> Response {
+    if !token_ok(&state, q.s.as_deref()) {
+        return (StatusCode::FORBIDDEN, "forbidden").into_response();
+    }
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
     let host = headers
         .get(header::HOST)
