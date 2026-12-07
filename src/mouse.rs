@@ -46,6 +46,7 @@ mod macos_access {
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
         fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+        fn AXIsProcessTrusted() -> bool;
     }
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
@@ -75,6 +76,11 @@ mod macos_access {
     /// Is MobiMouse already allowed to move the cursor? Never shows UI.
     pub fn granted() -> bool {
         unsafe { CGPreflightPostEventAccess() }
+    }
+
+    /// The Accessibility grant itself (what the System Settings switch sets).
+    pub fn ax_trusted() -> bool {
+        unsafe { AXIsProcessTrusted() }
     }
 
     /// Show the real macOS "would like to control this computer" dialog and
@@ -122,6 +128,19 @@ mod macos_access {
 #[cfg(target_os = "macos")]
 pub fn macos_access_granted() -> bool {
     macos_access::granted()
+}
+
+/// The classic Accessibility ("control this computer") answer, which is what
+/// the System Settings toggle switches. Reported next to the post-event answer
+/// so a stale or mismatched grant is easy to spot.
+#[cfg(target_os = "macos")]
+pub fn macos_ax_trusted() -> bool {
+    macos_access::ax_trusted()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn macos_ax_trusted() -> bool {
+    true
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -207,7 +226,20 @@ fn flush_move(enigo: &mut Enigo, rem_x: &mut f64, rem_y: &mut f64) {
     if ix != 0 || iy != 0 {
         *rem_x -= ix as f64;
         *rem_y -= iy as f64;
-        let _ = enigo.move_mouse(ix, iy, Coordinate::Rel);
+        if let Err(e) = enigo.move_mouse(ix, iy, Coordinate::Rel) {
+            log_mouse_error("move", &e.to_string());
+        }
+    }
+}
+
+/// Report the first few failures instead of swallowing them, so a permission
+/// problem is visible in the log instead of looking like a dead connection.
+fn log_mouse_error(what: &str, err: &str) {
+    use std::sync::atomic::AtomicUsize;
+    static SEEN: AtomicUsize = AtomicUsize::new(0);
+    let n = SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if n < 5 {
+        eprintln!("[mouse] {what} failed: {err}");
     }
 }
 
@@ -219,22 +251,30 @@ fn handle_non_move(enigo: &mut Enigo, rem_scroll: &mut f64, cmd: MouseCommand) {
             } else {
                 Direction::Release
             };
-            let _ = enigo.button(btn.to_enigo(), dir);
+            if let Err(e) = enigo.button(btn.to_enigo(), dir) {
+                log_mouse_error("button", &e.to_string());
+            }
         }
         MouseCommand::Click(btn) => {
-            let _ = enigo.button(btn.to_enigo(), Direction::Click);
+            if let Err(e) = enigo.button(btn.to_enigo(), Direction::Click) {
+                log_mouse_error("click", &e.to_string());
+            }
         }
         MouseCommand::Scroll(delta) => {
             *rem_scroll += delta as f64;
             let steps = rem_scroll.trunc() as i32;
             if steps != 0 {
                 *rem_scroll -= steps as f64;
-                let _ = enigo.scroll(steps, Axis::Vertical);
+                if let Err(e) = enigo.scroll(steps, Axis::Vertical) {
+                    log_mouse_error("scroll", &e.to_string());
+                }
             }
         }
         MouseCommand::VolumeStep(dir) => {
             let key = if dir > 0 { Key::VolumeUp } else { Key::VolumeDown };
-            let _ = enigo.key(key, Direction::Click);
+            if let Err(e) = enigo.key(key, Direction::Click) {
+                log_mouse_error("volume", &e.to_string());
+            }
         }
         MouseCommand::VolumeMute => {
             let _ = enigo.key(Key::VolumeMute, Direction::Click);

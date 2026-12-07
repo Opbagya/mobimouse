@@ -17,8 +17,8 @@ use axum::{
 };
 use config::{load_settings, save_settings, AppSettings, SharedSettings};
 use mouse::{
-    macos_access_granted, open_macos_access_settings, request_macos_access, spawn_mouse_thread,
-    MouseBtn, MouseCommand,
+    macos_access_granted, macos_ax_trusted, open_macos_access_settings, request_macos_access,
+    spawn_mouse_thread, MouseBtn, MouseCommand,
 };
 use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,7 @@ struct ServerInfo {
     connected_phones: usize,
     os: &'static str,
     accessibility_ok: bool,
+    ax_trusted: bool,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +162,7 @@ async fn main() {
         .route("/api/qr.svg", get(api_qr))
         .route("/api/disconnect", axum::routing::post(api_disconnect))
         .route("/api/access", axum::routing::post(api_access))
+        .route("/api/selftest", axum::routing::post(api_selftest))
         .route("/ws", get(ws_handler))
         .layer(
             // Only the MobiMouse web app may read responses from this laptop.
@@ -306,6 +308,8 @@ const CONNECT_HTML: &str = r#"<!DOCTYPE html>
     </div>
 
     <div class="ip" id="ip"></div>
+    <button id="testBtn" type="button" style="margin-top:12px;width:100%;padding:10px 14px;border-radius:12px;background:transparent;border:1px solid #2A2F38;color:#C7CCD4;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;">Test cursor</button>
+    <div id="testMsg" style="margin-top:8px;font-size:11px;color:#6B7280;line-height:1.4;"></div>
     <div id="permBanner" style="display:none;margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(255,90,31,0.12);border:1px solid #FF5A1F;text-align:left;">
       <div style="font-size:13px;font-weight:700;color:#FF8A5C;margin-bottom:4px;">One more step: allow cursor control</div>
       <div style="font-size:12px;color:#C7CCD4;line-height:1.45;margin-bottom:10px;">macOS blocks apps from moving the pointer until you allow them. Turn on <strong>MobiMouse</strong> under System Settings → Privacy &amp; Security → Accessibility. This is only used to move your cursor locally.</div>
@@ -339,6 +343,23 @@ const CONNECT_HTML: &str = r#"<!DOCTYPE html>
       setConn(d.connected_phones);
       setPerm(d.accessibility_ok !== false);
     }).catch(()=>{});
+    document.getElementById('testBtn').addEventListener('click',async ()=>{
+      const m=document.getElementById('testMsg');
+      m.textContent='Moving the cursor…';
+      try{
+        const r=await fetch('/api/selftest?s=__TOKEN__',{method:'POST'});
+        const d=await r.json();
+        setPerm(d.accessibility_ok !== false);
+        if(d.restarting){
+          m.textContent='macOS has the permission but this copy started before you allowed it. Restarting MobiMouse — this page will reconnect.';
+          setTimeout(()=>location.reload(),2500);
+        }else if(d.accessibility_ok){
+          m.textContent='Sent a test move — the cursor should have jumped to the right.';
+        }else{
+          m.textContent='macOS is still blocking cursor control. Turn MobiMouse on in System Settings → Privacy & Security → Accessibility.';
+        }
+      }catch{m.textContent='Could not reach the receiver.';}
+    });
     document.getElementById('permBtn').addEventListener('click',()=>{
       fetch('/api/access?s=__TOKEN__',{method:'POST'}).catch(()=>{});
       if(!permPoll){
@@ -435,7 +456,41 @@ async fn api_info(State(state): State<AppState>) -> Json<ServerInfo> {
         connected_phones: state.connected_phones.load(Ordering::Relaxed),
         os: std::env::consts::OS,
         accessibility_ok: macos_access_granted(),
+        ax_trusted: macos_ax_trusted(),
     })
+}
+
+/// Move the cursor a little and report what macOS thinks of us. Used by the
+/// "Test cursor" button on the Connect page, and it restarts the receiver once
+/// if the toggle is on but this process was started before the grant.
+async fn api_selftest(
+    State(state): State<AppState>,
+    Query(q): Query<TokenQuery>,
+) -> Response {
+    if !token_ok(&state, q.s.as_deref()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let post = macos_access_granted();
+    let ax = macos_ax_trusted();
+    if !post && ax {
+        use std::sync::atomic::{AtomicBool, Ordering as AOrd};
+        static RESTARTING: AtomicBool = AtomicBool::new(false);
+        if !RESTARTING.swap(true, AOrd::SeqCst) {
+            eprintln!("[mouse] Accessibility is on but this process predates the grant; restarting once");
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                std::process::exit(0);
+            });
+        }
+    }
+    let _ = state.mouse_tx.send(MouseCommand::MoveRel(80.0, 0.0));
+    Json(serde_json::json!({
+        "ok": true,
+        "accessibility_ok": post,
+        "ax_trusted": ax,
+        "restarting": !post && ax,
+    }))
+    .into_response()
 }
 
 /// Ask again for the cursor permission and, if it is still off, open the
