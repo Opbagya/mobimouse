@@ -1603,9 +1603,16 @@ function onDeviceMotion(e) {
   const dt = lastMotionTs ? Math.max(0.005, Math.min(0.05, (now - lastMotionTs) / 1000)) : 0.016;
   lastMotionTs = now;
 
-  const rotZ = rot && rot.alpha != null ? (rot.alpha * Math.PI) / 180 : 0;
+  const toRad = Math.PI / 180;
+  const rotObj = rot
+    ? {
+        x: rot.beta != null ? rot.beta * toRad : 0,
+        y: rot.gamma != null ? rot.gamma * toRad : 0,
+        z: rot.alpha != null ? rot.alpha * toRad : 0,
+      }
+    : { x: 0, y: 0, z: 0 };
 
-  const res = fusion.process(dt, accObj, rotZ, linObj);
+  const res = fusion.process(dt, accObj, rotObj, linObj);
   if (res.active) {
     if (Math.abs(res.dx) > 0.01 || Math.abs(res.dy) > 0.01) {
       const scale = settings.sensitivity / 1.4;
@@ -1615,7 +1622,7 @@ function onDeviceMotion(e) {
   }
   if (DEBUG && motionEventCount % 6 === 0 && sensorLiveDebug) {
     sensorLiveDebug.classList.remove('hidden');
-    sensorLiveDebug.textContent = `Events:${motionEventCount} Dyn:${(res.dyn || 0).toFixed(2)} ${res.active ? 'ACTIVE' : 'idle'} Sent:${motionSentCount}`;
+    sensorLiveDebug.textContent = `Events:${motionEventCount} Dyn:${(res.dyn || 0).toFixed(2)} Spr:${(res.spread || 0).toFixed(2)} ${res.active ? 'ACTIVE' : 'idle'} Sent:${motionSentCount}`;
   }
 }
 
