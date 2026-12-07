@@ -33,9 +33,9 @@ let settings = {
   sound_volume: 0.7,
   settings_hold_guard: true,
   haptics_enabled: true,
-  desk_sensitivity: 16000,
-  desk_threshold_acc: 0.18,
-  desk_threshold_rot: 0.07,
+  desk_sensitivity: 18000,
+  desk_threshold_acc: 0.14,
+  desk_threshold_rot: 0.06,
   invert_x: false,
   invert_y: false,
   desktop_theme: 'light',
@@ -122,6 +122,8 @@ const volCap = document.getElementById('volCap');
 const volMuteBtn = document.getElementById('volMuteBtn');
 
 // Settings inputs
+const desktopThemeGroup = document.getElementById('desktopThemeGroup');
+const phoneThemeGroup = document.getElementById('phoneThemeGroup');
 const desktopThemeButtons = document.querySelectorAll('#desktopThemeSeg .seg-btn');
 const phoneThemeButtons = document.querySelectorAll('#phoneThemeSeg .seg-btn');
 const wpUpload = document.getElementById('wpUpload');
@@ -186,7 +188,16 @@ function showHubView(fromMouse = false) {
   window.scrollTo(0, 0);
 }
 
+function syncSettingsAppearance() {
+  const inMobile = isMobile || !mouseView.classList.contains('hidden');
+  if (desktopThemeGroup) desktopThemeGroup.classList.toggle('hidden', inMobile);
+  if (phoneThemeGroup) phoneThemeGroup.classList.toggle('hidden', !inMobile);
+  const sheetTheme = inMobile ? (settings.phone_theme === 'light' ? 'light' : 'dark') : (settings.desktop_theme === 'dark' ? 'dark' : 'light');
+  settingsSheet.dataset.sheetTheme = sheetTheme;
+}
+
 function openSettings() {
+  syncSettingsAppearance();
   settingsSheet.classList.remove('hidden');
   try { history.pushState({ view: 'settings' }, ''); } catch {}
 }
@@ -1546,7 +1557,7 @@ function onDeviceMotion(e) {
   }
 
   const now = performance.now();
-  const dt = lastMotionTs ? (now - lastMotionTs) / 1000 : 0.016;
+  const dt = lastMotionTs ? Math.max(0.005, Math.min(0.05, (now - lastMotionTs) / 1000)) : 0.016;
   lastMotionTs = now;
 
   const rotZ = rot && rot.alpha != null ? (rot.alpha * Math.PI) / 180 : 0;
@@ -1809,6 +1820,7 @@ function applySettingsToUI() {
   }
   desktopThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.dtheme === (settings.desktop_theme === 'dark' ? 'dark' : 'light')));
   phoneThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.ptheme === (settings.phone_theme === 'light' ? 'light' : 'dark')));
+  syncSettingsAppearance();
   updateThemeColorMeta();
   applyWallpaper();
 

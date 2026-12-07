@@ -382,19 +382,22 @@
   <!-- 3. SHARED SETTINGS DRAWER -->
   <aside class="settings-sheet hidden" id="settingsSheet" aria-label="Settings">
     <div class="sheet-header">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <button type="button" class="btn btn-sm" id="settingsBackBtn">Back</button>
-        <h2>Customize layout</h2>
+      <div class="sheet-head-left">
+        <button type="button" class="sheet-back-btn" id="settingsBackBtn" aria-label="Back">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>Back</span>
+        </button>
+        <h2 class="sheet-title">Settings</h2>
       </div>
-      <div style="display:flex;gap:8px;">
-        <button type="button" class="btn btn-sm" id="switchViewBtn">Setup guide</button>
+      <div class="sheet-head-right">
+        <button type="button" class="btn-text-quiet" id="switchViewBtn">Setup guide</button>
         <button type="button" class="btn btn-accent btn-sm" id="closeSettingsBtn">Done</button>
       </div>
     </div>
 
     <div class="sheet-scroll">
       <div class="section-title">Appearance</div>
-      <div class="setting-group">
+      <div class="setting-group" id="desktopThemeGroup">
         <div class="row-between" style="margin-bottom:4px;">
           <span>Desktop site theme</span>
         </div>
@@ -404,9 +407,9 @@
         </div>
       </div>
 
-      <div class="setting-group">
+      <div class="setting-group" id="phoneThemeGroup">
         <div class="row-between" style="margin-bottom:4px;">
-          <span>Phone mouse theme</span>
+          <span>Theme</span>
         </div>
         <div class="segmented" id="phoneThemeSeg">
           <button type="button" data-ptheme="dark" class="seg-btn active">Dark</button>
