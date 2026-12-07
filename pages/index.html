@@ -2,11 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="MobiMouse" />
-  <meta name="theme-color" content="#F7F7F4" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" id="themeColorMeta" content="#F7F7F4" />
   <title>MobiMouse: Use your phone like a real mouse</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -31,6 +32,7 @@
         <a class="nav-link" href="#features">How it feels</a>
         <a class="nav-link" href="#install">Install guide</a>
         <a class="nav-link" href="https://github.com/Opbagya/mobimouse" target="_blank" rel="noopener">GitHub</a>
+        <button type="button" class="btn btn-sm" id="desktopThemeBtn" aria-label="Toggle desktop theme">Dark mode</button>
         <button type="button" class="btn btn-sm" id="desktopQrBtn">Show QR code</button>
         <button type="button" class="btn btn-sm hidden" id="installPwaBtn">Install app</button>
       </nav>
@@ -288,9 +290,10 @@
     <div class="volume-popover hidden" id="volumePopover" aria-label="Laptop Volume Control">
       <div class="vol-header">
         <span>Volume</span>
+        <span id="volPctLabel" class="vol-pct">50%</span>
         <button type="button" class="vol-close" id="volCloseBtn" aria-label="Close Volume">✕</button>
       </div>
-      <div class="rotary-stage" id="volKnob" role="slider" aria-label="Rotary Volume Knob">
+      <div class="rotary-stage" id="volKnob" role="slider" aria-label="Rotary Volume Knob" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
         <div class="rotary-ticks" aria-hidden="true"></div>
         <div class="rotary-cap" id="volCap">
           <div class="rotary-pip"></div>
@@ -301,50 +304,51 @@
 
     <!-- Top Mouse Buttons: Left | Scroll Wheel | Right -->
     <section class="button-cluster" id="buttonCluster" aria-label="Mouse Buttons">
-      <button type="button" class="mouse-btn" id="leftBtn" aria-label="Left Click">L</button>
+      <button type="button" class="mouse-btn mouse-btn-left" id="leftBtn" aria-label="Left Click">
+        <span class="mouse-btn-groove" aria-hidden="true"></span>
+        <span class="mouse-key-label">Left</span>
+      </button>
       <div class="scroll-wheel" id="scrollWheel" role="slider" aria-label="Scroll Wheel">
-        <div class="wheel-track" id="wheelTrack"></div>
-        <div class="wheel-indicator"></div>
+        <div class="wheel-housing">
+          <div class="wheel-track" id="wheelTrack"></div>
+          <div class="wheel-indicator"></div>
+        </div>
       </div>
-      <button type="button" class="mouse-btn" id="rightBtn" aria-label="Right Click">R</button>
+      <button type="button" class="mouse-btn mouse-btn-right" id="rightBtn" aria-label="Right Click">
+        <span class="mouse-btn-groove" aria-hidden="true"></span>
+        <span class="mouse-key-label">Right</span>
+      </button>
     </section>
 
     <!-- Lower Connect Card / Passcode / Desk Calibration -->
     <div class="surface-center-info">
-      <div id="sensorLiveDebug" class="hidden" style="font-family:var(--font-mono);font-size:10px;color:rgba(245,245,242,0.65);"></div>
+      <div id="sensorLiveDebug" class="hidden" style="font-family:var(--font-mono);font-size:10px;opacity:0.65;"></div>
 
       <div class="connect-card hidden" id="phoneConnectCard">
-        <h3>Connect to your computer</h3>
-        <p>Click <strong>Connect phone</strong> in MobiMouse on your computer, then scan the QR code.</p>
+        <h3>Connect to computer</h3>
+        <p>Open MobiMouse on your laptop, then scan the QR code.</p>
         <div class="scan-btn-wrap" id="scanWrap">
-          <button type="button" class="btn btn-accent" id="qrScanBtn" style="white-space:nowrap;flex-shrink:0;">Scan QR</button>
-          <button type="button" class="btn btn-dark-ghost" id="backToHubBtn" style="white-space:nowrap;flex-shrink:0;">Setup guide</button>
+          <button type="button" class="btn btn-accent" id="qrScanBtn" style="flex:1;min-height:44px;">Scan QR</button>
+          <button type="button" class="btn btn-phone-ghost" id="backToHubBtn" style="flex:1;min-height:44px;">Setup guide</button>
         </div>
 
         <p id="scanHint" class="hidden" style="margin:8px 0 0;font-size:12px;color:#E5C07B;">
-          Camera scanner is blocked in this browser. Point your phone Camera app at the QR code instead.
+          Camera blocked here. Use your phone Camera app to scan the QR, or see Setup guide.
         </p>
 
-        <div class="phone-browser-note" id="phoneBrowserNote">
-          <strong>Best in Chrome or Safari:</strong> Brave is a good privacy browser, and it turns off your phone's accelerometer and motion sensors by default. Open MobiMouse in <strong>Chrome</strong> (Android) or <strong>Safari</strong> (iPhone), then save it to your home screen as an app shortcut for daily use.
-          <a id="openChromeLink" class="chrome-jump-btn hidden" href="#">Open in Chrome</a>
-        </div>
-
-        <p style="margin:10px 0 0;font-size:11px;color:#A1A6B2;line-height:1.45;">
-          Protected by the 4-digit passcode shown on your computer screen. Data stays on your Wi-Fi.
-        </p>
+        <a id="openChromeLink" class="chrome-jump-btn hidden" href="#">Open in Chrome (sensors blocked in Brave)</a>
       </div>
 
       <div class="connect-card hidden" id="pinCard">
         <h3>Enter desktop passcode</h3>
         <p>Type the 4-digit passcode shown next to the QR code on your computer screen.</p>
         <div class="pin-row">
-          <input id="pinInput" class="pin-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" placeholder="0000" aria-label="4-digit desktop passcode" />
+          <input id="pinInput" class="pin-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" enterkeyhint="done" placeholder="0000" aria-label="4-digit desktop passcode" />
         </div>
         <div id="pinError" class="hidden" style="margin:6px 0 0;font-size:12px;color:#E5C07B;text-align:center;"></div>
         <div class="scan-btn-wrap" style="margin-top:10px;justify-content:center;">
-          <button type="button" class="btn btn-accent" id="pinSubmitBtn" style="flex:1;">Unlock mouse</button>
-          <button type="button" class="btn btn-dark-ghost" id="pinCancelBtn">Cancel</button>
+          <button type="button" class="btn btn-accent" id="pinSubmitBtn" style="flex:1;min-height:44px;">Unlock mouse</button>
+          <button type="button" class="btn btn-phone-ghost" id="pinCancelBtn" style="min-height:44px;">Cancel</button>
         </div>
       </div>
 
@@ -389,6 +393,28 @@
     </div>
 
     <div class="sheet-scroll">
+      <div class="section-title">Appearance</div>
+      <div class="setting-group">
+        <div class="row-between" style="margin-bottom:4px;">
+          <span>Desktop site theme</span>
+        </div>
+        <div class="segmented" id="desktopThemeSeg">
+          <button type="button" data-dtheme="light" class="seg-btn active">Light</button>
+          <button type="button" data-dtheme="dark" class="seg-btn">Dark</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <div class="row-between" style="margin-bottom:4px;">
+          <span>Phone mouse theme</span>
+        </div>
+        <div class="segmented" id="phoneThemeSeg">
+          <button type="button" data-ptheme="dark" class="seg-btn active">Dark</button>
+          <button type="button" data-ptheme="light" class="seg-btn">Light</button>
+        </div>
+      </div>
+
+      <div class="divider"></div>
       <div class="section-title">Background &amp; color</div>
       <div class="setting-group">
         <div class="swatch-row" id="swatchRow">

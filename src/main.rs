@@ -17,8 +17,8 @@ use axum::{
 };
 use config::{load_settings, save_settings, AppSettings, SharedSettings};
 use mouse::{
-    macos_access_granted, macos_ax_trusted, open_macos_access_settings, request_macos_access,
-    spawn_mouse_thread, MouseBtn, MouseCommand,
+    get_system_volume, macos_access_granted, macos_ax_trusted, open_macos_access_settings,
+    request_macos_access, spawn_mouse_thread, MouseBtn, MouseCommand,
 };
 use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
@@ -123,8 +123,8 @@ async fn main() {
     }
 
     let settings = Arc::new(RwLock::new(load_settings()));
-    let mouse_tx = spawn_mouse_thread();
     let (broadcast_tx, _) = broadcast::channel::<String>(64);
+    let mouse_tx = spawn_mouse_thread(broadcast_tx.clone());
     let (disconnect_tx, _) = broadcast::channel::<()>(8);
     let connected_phones = Arc::new(AtomicUsize::new(0));
     let (session_id, pair_pin): (String, String) = {
@@ -635,6 +635,11 @@ pub(crate) fn handle_binary(bin: &[u8], mouse_tx: &Sender<MouseCommand>) {
                 let _ = mouse_tx.send(MouseCommand::VolumeStep(dir));
             }
         }
+        // 0x05: VolumeSet (u8 pct: 0..=100)
+        0x05 if bin.len() >= 2 => {
+            let pct = bin[1].min(100);
+            let _ = mouse_tx.send(MouseCommand::VolumeSet(pct));
+        }
         _ => {}
     }
 }
@@ -662,6 +667,15 @@ pub(crate) fn handle_peer_text(txt: &str, state: &AppState, peer: &mut PeerState
                     let _ = state.broadcast_tx.send(status.to_string());
                 }
                 replies.push(serde_json::json!({ "type": "auth_ok" }).to_string());
+                let (vol, muted) = get_system_volume();
+                replies.push(
+                    serde_json::json!({
+                        "type": "volume_state",
+                        "volume": vol,
+                        "muted": muted,
+                    })
+                    .to_string(),
+                );
                 if let Ok(s) = state.settings.read() {
                     replies.push(
                         serde_json::json!({
@@ -703,6 +717,19 @@ pub(crate) fn handle_peer_text(txt: &str, state: &AppState, peer: &mut PeerState
         "ping" => {
             let t = val.get("t").cloned().unwrap_or(serde_json::json!(0));
             replies.push(serde_json::json!({ "type": "pong", "t": t }).to_string());
+        }
+        "get_volume" => {
+            if peer.authed {
+                let (vol, muted) = get_system_volume();
+                replies.push(
+                    serde_json::json!({
+                        "type": "volume_state",
+                        "volume": vol,
+                        "muted": muted,
+                    })
+                    .to_string(),
+                );
+            }
         }
         "get_settings" => {
             if peer.authed {

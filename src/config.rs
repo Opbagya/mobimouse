@@ -23,6 +23,8 @@ pub struct AppSettings {
     pub desk_threshold_rot: f32,
     pub invert_x: bool,
     pub invert_y: bool,
+    pub desktop_theme: String, // "light" | "dark"
+    pub phone_theme: String,   // "dark" | "light"
 }
 
 impl Default for AppSettings {
@@ -45,6 +47,8 @@ impl Default for AppSettings {
             desk_threshold_rot: 0.07,
             invert_x: false,
             invert_y: false,
+            desktop_theme: "light".to_string(),
+            phone_theme: "dark".to_string(),
         }
     }
 }

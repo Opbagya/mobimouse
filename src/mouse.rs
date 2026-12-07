@@ -9,6 +9,7 @@ pub enum MouseCommand {
     Click(MouseBtn),
     Scroll(f32),
     VolumeStep(i8), // +1 = up, -1 = down
+    VolumeSet(u8),  // 0..=100
     VolumeMute,
 }
 
@@ -167,7 +168,55 @@ pub fn open_macos_access_settings() {
 #[cfg(not(target_os = "macos"))]
 pub fn open_macos_access_settings() {}
 
-pub fn spawn_mouse_thread() -> Sender<MouseCommand> {
+/// Read current OS output volume percentage (0..=100) and muted state.
+#[cfg(target_os = "macos")]
+pub fn get_system_volume() -> (u8, bool) {
+    let out = std::process::Command::new("osascript")
+        .args(["-e", "get volume settings"])
+        .output();
+    if let Ok(res) = out {
+        if let Ok(s) = String::from_utf8(res.stdout) {
+            let mut vol = 50u8;
+            let mut muted = false;
+            for part in s.split(',') {
+                let p = part.trim();
+                if let Some(v) = p.strip_prefix("output volume:") {
+                    if let Ok(n) = v.trim().parse::<u8>() {
+                        vol = n.min(100);
+                    }
+                } else if let Some(m) = p.strip_prefix("output muted:") {
+                    muted = m.trim() == "true";
+                }
+            }
+            return (vol, muted);
+        }
+    }
+    (50, false)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn get_system_volume() -> (u8, bool) {
+    (50, false)
+}
+
+#[cfg(target_os = "macos")]
+fn set_system_volume(pct: u8) {
+    let clamped = pct.min(100);
+    let _ = std::process::Command::new("osascript")
+        .args(["-e", &format!("set volume output volume {clamped}")])
+        .status();
+}
+
+#[cfg(target_os = "macos")]
+fn toggle_system_mute() {
+    let (_, muted) = get_system_volume();
+    let next = if muted { "false" } else { "true" };
+    let _ = std::process::Command::new("osascript")
+        .args(["-e", &format!("set volume output muted {next}")])
+        .status();
+}
+
+pub fn spawn_mouse_thread(broadcast_tx: tokio::sync::broadcast::Sender<String>) -> Sender<MouseCommand> {
     let (tx, rx) = mpsc::channel::<MouseCommand>();
 
     thread::spawn(move || {
@@ -204,7 +253,7 @@ pub fn spawn_mouse_thread() -> Sender<MouseCommand> {
                             }
                             other => {
                                 flush_move(enigo, &mut rem_x, &mut rem_y);
-                                handle_non_move(enigo, &mut rem_scroll, other);
+                                handle_non_move(enigo, &mut rem_scroll, other, &broadcast_tx);
                                 break;
                             }
                         }
@@ -212,7 +261,24 @@ pub fn spawn_mouse_thread() -> Sender<MouseCommand> {
 
                     flush_move(enigo, &mut rem_x, &mut rem_y);
                 }
-                other => handle_non_move(enigo, &mut rem_scroll, other),
+                MouseCommand::VolumeSet(mut target_pct) => {
+                    // Coalesce rapid rotary drags so the desktop jumps cleanly to the latest value.
+                    while let Ok(next) = rx.try_recv() {
+                        match next {
+                            MouseCommand::VolumeSet(p) => target_pct = p,
+                            other => {
+                                apply_volume_set(enigo, target_pct, &broadcast_tx);
+                                handle_non_move(enigo, &mut rem_scroll, other, &broadcast_tx);
+                                target_pct = 255;
+                                break;
+                            }
+                        }
+                    }
+                    if target_pct <= 100 {
+                        apply_volume_set(enigo, target_pct, &broadcast_tx);
+                    }
+                }
+                other => handle_non_move(enigo, &mut rem_scroll, other, &broadcast_tx),
             }
         }
     });
@@ -243,7 +309,41 @@ fn log_mouse_error(what: &str, err: &str) {
     }
 }
 
-fn handle_non_move(enigo: &mut Enigo, rem_scroll: &mut f64, cmd: MouseCommand) {
+fn broadcast_volume_state(broadcast_tx: &tokio::sync::broadcast::Sender<String>) {
+    let (vol, muted) = get_system_volume();
+    let msg = serde_json::json!({
+        "type": "volume_state",
+        "volume": vol,
+        "muted": muted,
+    })
+    .to_string();
+    let _ = broadcast_tx.send(msg);
+}
+
+fn apply_volume_set(
+    enigo: &mut Enigo,
+    pct: u8,
+    broadcast_tx: &tokio::sync::broadcast::Sender<String>,
+) {
+    let clamped = pct.min(100);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = enigo;
+        set_system_volume(clamped);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (enigo, clamped);
+    }
+    broadcast_volume_state(broadcast_tx);
+}
+
+fn handle_non_move(
+    enigo: &mut Enigo,
+    rem_scroll: &mut f64,
+    cmd: MouseCommand,
+    broadcast_tx: &tokio::sync::broadcast::Sender<String>,
+) {
     match cmd {
         MouseCommand::Button(btn, down) => {
             let dir = if down {
@@ -275,9 +375,22 @@ fn handle_non_move(enigo: &mut Enigo, rem_scroll: &mut f64, cmd: MouseCommand) {
             if let Err(e) = enigo.key(key, Direction::Click) {
                 log_mouse_error("volume", &e.to_string());
             }
+            broadcast_volume_state(broadcast_tx);
+        }
+        MouseCommand::VolumeSet(pct) => {
+            apply_volume_set(enigo, pct, broadcast_tx);
         }
         MouseCommand::VolumeMute => {
-            let _ = enigo.key(Key::VolumeMute, Direction::Click);
+            #[cfg(target_os = "macos")]
+            {
+                let _ = enigo;
+                toggle_system_mute();
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = enigo.key(Key::VolumeMute, Direction::Click);
+            }
+            broadcast_volume_state(broadcast_tx);
         }
         MouseCommand::MoveRel(_, _) => {}
     }

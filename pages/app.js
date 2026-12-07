@@ -38,6 +38,8 @@ let settings = {
   desk_threshold_rot: 0.07,
   invert_x: false,
   invert_y: false,
+  desktop_theme: 'light',
+  phone_theme: 'dark',
 };
 
 try {
@@ -53,6 +55,8 @@ const mouseView = document.getElementById('mouseView');
 const settingsSheet = document.getElementById('settingsSheet');
 
 const hubBackBtn = document.getElementById('hubBackBtn');
+const desktopThemeBtn = document.getElementById('desktopThemeBtn');
+const themeColorMeta = document.getElementById('themeColorMeta');
 const desktopQrBtn = document.getElementById('desktopQrBtn');
 const hubConnectQrBtn = document.getElementById('hubConnectQrBtn');
 const desktopQrModal = document.getElementById('desktopQrModal');
@@ -112,11 +116,14 @@ const volumeTrigger = document.getElementById('volumeTrigger');
 const volHoldRing = document.getElementById('volHoldRing');
 const volumePopover = document.getElementById('volumePopover');
 const volCloseBtn = document.getElementById('volCloseBtn');
+const volPctLabel = document.getElementById('volPctLabel');
 const volKnob = document.getElementById('volKnob');
 const volCap = document.getElementById('volCap');
 const volMuteBtn = document.getElementById('volMuteBtn');
 
 // Settings inputs
+const desktopThemeButtons = document.querySelectorAll('#desktopThemeSeg .seg-btn');
+const phoneThemeButtons = document.querySelectorAll('#phoneThemeSeg .seg-btn');
 const wpUpload = document.getElementById('wpUpload');
 const wpClearBtn = document.getElementById('wpClearBtn');
 const sWpDim = document.getElementById('sWpDim');
@@ -146,6 +153,16 @@ const sHaptics = document.getElementById('sHaptics');
 // ── View & History Navigation ──
 let cameFromMouse = false;
 
+function updateThemeColorMeta() {
+  if (!themeColorMeta) return;
+  const inPhone = !mouseView.classList.contains('hidden');
+  if (inPhone) {
+    themeColorMeta.content = settings.phone_theme === 'light' ? '#F7F7F4' : '#14161A';
+  } else {
+    themeColorMeta.content = settings.desktop_theme === 'dark' ? '#111315' : '#F7F7F4';
+  }
+}
+
 function showMouseView() {
   cameFromMouse = false;
   wallpaperLayer.classList.remove('hidden');
@@ -154,6 +171,7 @@ function showMouseView() {
   hubView.classList.add('hidden');
   mouseView.classList.remove('hidden');
   switchViewBtn.textContent = 'Setup guide';
+  updateThemeColorMeta();
 }
 
 function showHubView(fromMouse = false) {
@@ -164,6 +182,7 @@ function showHubView(fromMouse = false) {
   mouseView.classList.add('hidden');
   hubView.classList.remove('hidden');
   switchViewBtn.textContent = 'Mouse mode';
+  updateThemeColorMeta();
   window.scrollTo(0, 0);
 }
 
@@ -481,9 +500,17 @@ copyCmdBtn.addEventListener('click', () => {
   });
 });
 
-// ── Wallpaper Customization ──
+// ── Wallpaper & Theme Customization ──
 function applyWallpaper() {
-  const wp = localStorage.getItem('smartmouse_wallpaper') || 'solid:#111315';
+  const savedWp = localStorage.getItem('smartmouse_wallpaper') || '';
+  const defaultSolid = settings.phone_theme === 'light' ? 'solid:#F7F7F4' : 'solid:#14161A';
+  const isNeutralDefault =
+    !savedWp ||
+    savedWp === 'solid:#111315' ||
+    savedWp === 'solid:#14161A' ||
+    savedWp === 'solid:#F4F4F0' ||
+    savedWp === 'solid:#F7F7F4';
+  const wp = isNeutralDefault ? defaultSolid : savedWp;
   const dim = localStorage.getItem('smartmouse_wp_dim') ?? '0.45';
   wallpaperDim.style.setProperty('--wp-dim', dim);
   sWpDim.value = dim;
@@ -494,9 +521,11 @@ function applyWallpaper() {
   if (wp.startsWith('solid:')) {
     wallpaperLayer.style.backgroundImage = 'none';
     wallpaperLayer.style.backgroundColor = wp.slice(6);
+    wallpaperDim.style.opacity = '0';
     wpClearBtn.classList.add('hidden');
   } else if (wp.startsWith('data:image/')) {
     wallpaperLayer.style.backgroundImage = `url("${wp}")`;
+    wallpaperDim.style.opacity = '1';
     wpClearBtn.classList.remove('hidden');
   }
 }
@@ -638,6 +667,14 @@ function sendVolume(dir) {
   sendRaw(volBuf);
 }
 
+function sendVolumeSet(pct) {
+  if (!isTransportOpen()) return;
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  volView.setUint8(0, 0x05);
+  volView.setUint8(1, clamped);
+  sendRaw(volBuf);
+}
+
 function handleIncomingText(txt) {
   try {
     const msg = JSON.parse(txt);
@@ -696,6 +733,10 @@ function handleIncomingText(txt) {
       }
       settings = { ...settings, ...msg.settings };
       applySettingsToUI();
+    } else if (msg.type === 'volume_state' && typeof msg.volume === 'number') {
+      if (volPtrId === null) {
+        syncVolumeDial(msg.volume, !!msg.muted);
+      }
     } else if (msg.type === 'pong') {
       const rtt = Math.max(1, Math.round(performance.now() - msg.t));
       latencyText.textContent = `${rtt}ms`;
@@ -1668,16 +1709,36 @@ function bindHoldGuard(triggerEl, ringEl, onOpen) {
 bindHoldGuard(settingsTrigger, holdRing, openSettings);
 bindHoldGuard(volumeTrigger, volHoldRing, () => {
   volumePopover.classList.toggle('hidden');
+  if (!volumePopover.classList.contains('hidden') && isTransportOpen()) {
+    sendControl({ type: 'get_volume' });
+  }
 });
 
 closeSettingsBtn.addEventListener('click', closeSettings);
 volCloseBtn.addEventListener('click', () => volumePopover.classList.add('hidden'));
 
-// ── 3D Circular Rotary Volume Knob (Single-Finger Locked) ──
+// ── Calibrated 270-deg Rotary Volume Knob (-135deg = 0% to +135deg = 100%) ──
+const MIN_KNOB_DEG = -135;
+const MAX_KNOB_DEG = 135;
 let volPtrId = null;
 let volLastAngle = 0;
 let volKnobDeg = 0;
-let volDegAccum = 0;
+let desktopVol = 50;
+let desktopMuted = false;
+let lastTickVol = 50;
+let lastVolSendTs = 0;
+
+function syncVolumeDial(pct, muted = false) {
+  desktopVol = Math.max(0, Math.min(100, Math.round(pct)));
+  desktopMuted = !!muted;
+  volKnobDeg = MIN_KNOB_DEG + (desktopVol / 100) * (MAX_KNOB_DEG - MIN_KNOB_DEG);
+  volCap.style.setProperty('--knob-deg', `${volKnobDeg.toFixed(1)}deg`);
+  volKnob.setAttribute('aria-valuenow', String(desktopVol));
+  if (volPctLabel) volPctLabel.textContent = desktopMuted ? 'Muted' : `${desktopVol}%`;
+  volMuteBtn.classList.toggle('muted', desktopMuted);
+  volMuteBtn.textContent = desktopMuted ? 'Unmute' : 'Mute';
+}
+syncVolumeDial(50, false);
 
 function getKnobAngle(e) {
   const rect = volKnob.getBoundingClientRect();
@@ -1687,12 +1748,13 @@ function getKnobAngle(e) {
 }
 
 volKnob.addEventListener('pointerdown', (e) => {
-  if (volPtrId !== null || isPalm(e)) return; // Ignore second finger
+  if (volPtrId !== null || isPalm(e)) return;
   e.stopPropagation();
   sound.unlock();
   volPtrId = e.pointerId;
   volKnob.setPointerCapture(e.pointerId);
   volLastAngle = getKnobAngle(e);
+  lastTickVol = desktopVol;
 });
 
 volKnob.addEventListener('pointermove', (e) => {
@@ -1704,23 +1766,29 @@ volKnob.addEventListener('pointermove', (e) => {
   volLastAngle = angle;
 
   const dDeg = (dRad * 180) / Math.PI;
-  volKnobDeg += dDeg;
-  volCap.style.setProperty('--knob-deg', `${volKnobDeg.toFixed(1)}deg`);
+  const nextDeg = Math.max(MIN_KNOB_DEG, Math.min(MAX_KNOB_DEG, volKnobDeg + dDeg));
+  const nextVol = Math.round(((nextDeg - MIN_KNOB_DEG) / (MAX_KNOB_DEG - MIN_KNOB_DEG)) * 100);
+  const up = nextVol > desktopVol;
 
-  volDegAccum += dDeg;
-  const STEP_DEG = 18;
-  while (Math.abs(volDegAccum) >= STEP_DEG) {
-    const up = volDegAccum > 0; // Clockwise = volume up
-    volDegAccum += up ? -STEP_DEG : STEP_DEG;
-    sendVolume(up ? 1 : -1);
+  syncVolumeDial(nextVol, false);
+
+  if (Math.abs(nextVol - lastTickVol) >= 4) {
+    lastTickVol = nextVol;
     sound.playVolumeDetent(up);
-    haptic(10);
+    haptic(6);
+  }
+
+  const now = performance.now();
+  if (now - lastVolSendTs >= 45) {
+    lastVolSendTs = now;
+    sendVolumeSet(nextVol);
   }
 });
 
 const releaseVolKnob = (e) => {
   if (volPtrId !== e.pointerId) return;
   volPtrId = null;
+  sendVolumeSet(desktopVol);
 };
 volKnob.addEventListener('pointerup', releaseVolKnob);
 volKnob.addEventListener('pointercancel', releaseVolKnob);
@@ -1729,11 +1797,21 @@ volMuteBtn.addEventListener('click', () => {
   sound.unlock();
   sendVolume(0);
   sound.playClick(true);
-  haptic(14);
+  haptic(12);
 });
 
 // ── Settings Sync ──
 function applySettingsToUI() {
+  document.documentElement.dataset.desktopTheme = settings.desktop_theme === 'dark' ? 'dark' : 'light';
+  mouseView.dataset.phoneTheme = settings.phone_theme === 'light' ? 'light' : 'dark';
+  if (desktopThemeBtn) {
+    desktopThemeBtn.textContent = settings.desktop_theme === 'dark' ? 'Light mode' : 'Dark mode';
+  }
+  desktopThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.dtheme === (settings.desktop_theme === 'dark' ? 'dark' : 'light')));
+  phoneThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.ptheme === (settings.phone_theme === 'light' ? 'light' : 'dark')));
+  updateThemeColorMeta();
+  applyWallpaper();
+
   document.documentElement.style.setProperty('--btn-height', `${settings.button_height_pct}dvh`);
   document.documentElement.style.setProperty('--btn-offset', `${settings.button_offset_px}px`);
   document.documentElement.style.setProperty('--scroll-width', `${settings.scroll_width_pct}%`);
@@ -1790,6 +1868,20 @@ function pushSettings(patch) {
     sendControl({ type: 'update_settings', settings });
   }
 }
+
+if (desktopThemeBtn) {
+  desktopThemeBtn.addEventListener('click', () => {
+    pushSettings({ desktop_theme: settings.desktop_theme === 'dark' ? 'light' : 'dark' });
+  });
+}
+
+desktopThemeButtons.forEach((btn) => {
+  btn.addEventListener('click', () => pushSettings({ desktop_theme: btn.dataset.dtheme }));
+});
+
+phoneThemeButtons.forEach((btn) => {
+  btn.addEventListener('click', () => pushSettings({ phone_theme: btn.dataset.ptheme }));
+});
 
 modeButtons.forEach((btn) => {
   btn.addEventListener('click', () => {

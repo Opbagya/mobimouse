@@ -339,8 +339,12 @@ async fn accept_offer(
 
         Box::pin(async move {
             let dc_open = dc_send.clone();
+            let state_bcast = state.clone();
+            let peer_bcast = peer_state.clone();
             dc.on_open(Box::new(move || {
                 let dc = dc_open.clone();
+                let state_bcast = state_bcast.clone();
+                let peer_bcast = peer_bcast.clone();
                 Box::pin(async move {
                     // Require the 4-digit desktop passcode before sending settings or accepting input.
                     let prompt = serde_json::json!({
@@ -349,6 +353,19 @@ async fn accept_offer(
                     })
                     .to_string();
                     let _ = dc.send_text(prompt).await;
+
+                    let mut rx = state_bcast.broadcast_tx.subscribe();
+                    let dc_sub = dc.clone();
+                    tokio::spawn(async move {
+                        while let Ok(msg) = rx.recv().await {
+                            if msg.contains("\"volume_state\"") || msg.contains("\"settings\"") {
+                                let authed = { peer_bcast.lock().await.authed };
+                                if authed && dc_sub.send_text(msg).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    });
                 })
             }));
 
