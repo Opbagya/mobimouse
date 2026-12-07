@@ -77,6 +77,7 @@ const scanHint = document.getElementById('scanHint');
 const backToHubBtn = document.getElementById('backToHubBtn');
 const deskActions = document.getElementById('deskActions');
 const calibrateBtn = document.getElementById('calibrateBtn');
+const sensorLiveDebug = document.getElementById('sensorLiveDebug');
 const sensorAlert = document.getElementById('sensorAlert');
 const sensorAlertText = document.getElementById('sensorAlertText');
 const allowSensorsBtn = document.getElementById('allowSensorsBtn');
@@ -1177,6 +1178,9 @@ function onDeviceMotion(e) {
   const rotZ = rot && rot.alpha != null ? (rot.alpha * Math.PI) / 180 : 0;
 
   const res = fusion.process(dt, accObj, rotZ, linObj);
+  if (motionEventCount % 6 === 0 && sensorLiveDebug) {
+    sensorLiveDebug.textContent = `Sensor x:${accObj.x.toFixed(2)} y:${accObj.y.toFixed(2)} (${motionEventCount})`;
+  }
   if (res.active) {
     modeBadge.style.color = 'var(--accent)';
     if (Math.abs(res.dx) > 0.01 || Math.abs(res.dy) > 0.01) {
@@ -1407,6 +1411,12 @@ function applySettingsToUI() {
   });
 
   modeBadge.textContent = settings.tracking_mode === 'desk' ? 'TABLE / DESK' : 'TRACKPAD';
+  if (sensorLiveDebug) {
+    sensorLiveDebug.classList.toggle('hidden', settings.tracking_mode !== 'desk');
+    if (settings.tracking_mode === 'desk' && motionEventCount === 0) {
+      sensorLiveDebug.textContent = 'Waiting for motion sensors...';
+    }
+  }
   deskActions.classList.toggle('hidden', settings.tracking_mode !== 'desk');
   if (settings.tracking_mode === 'desk') enableDeskSensors();
   modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === settings.tracking_mode));

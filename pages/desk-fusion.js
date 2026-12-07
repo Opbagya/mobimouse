@@ -145,12 +145,19 @@ export class DeskSensorFusion {
     this.lastActive = false;
   }
 
-  // linearAcc: optional OS-filtered linear acceleration (without gravity)
+  // Use accelerationIncludingGravity (like VirtCode/SmartMouse TYPE_ACCELEROMETER)
+  // and only trust linearAcc if it actually has non-zero readings.
   process(dt, accWithGravity, rotZ, linearAcc = null) {
     if (dt <= 0 || dt > 0.12) return { dx: 0, dy: 0, active: false };
 
     let linearX, linearY, dynamicAcc;
-    if (linearAcc && linearAcc.x != null && linearAcc.y != null) {
+    const useLinear =
+      linearAcc &&
+      linearAcc.x != null &&
+      linearAcc.y != null &&
+      (Math.abs(linearAcc.x) > 0.02 || Math.abs(linearAcc.y) > 0.02);
+
+    if (useLinear) {
       linearX = linearAcc.x;
       linearY = linearAcc.y;
       dynamicAcc = this.activeNoiseAvg.avg(Math.hypot(linearX, linearY));
@@ -177,8 +184,8 @@ export class DeskSensorFusion {
     const active = this.activeThreshold.active(dynamicAcc, absRotZ);
 
     if (active) {
-      if (!this.lastActive && !linearAcc) this.gravityInactiveAvg.reset();
-    } else if (!linearAcc) {
+      if (!this.lastActive && !useLinear) this.gravityInactiveAvg.reset();
+    } else if (!useLinear) {
       this.gravityCurrent = this.gravityInactiveAvg.avg(accWithGravity);
     }
 
