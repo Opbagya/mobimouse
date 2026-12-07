@@ -767,6 +767,20 @@ phoneConnectBtn.addEventListener('click', () => {
   connectToHost(phoneHostInput.value);
 });
 
+// iOS and Android freeze a backgrounded tab and often kill its sockets. When
+// the user comes back (unlock, app switch), rebuild the link immediately
+// instead of waiting for ICE to time out.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (!sessionToken || manualDisconnect) return;
+  const s = sigWs;
+  if (s && s.readyState === WebSocket.OPEN && isTransportOpen()) return;
+  if (s && s.readyState === WebSocket.CONNECTING) return;
+  reconnectAttempts = 0;
+  clearTimeout(reconnectTimer);
+  connectWebRTC(sessionToken);
+});
+
 disconnectBtn.addEventListener('click', () => {
   manualDisconnect = true;
   reconnectAttempts = 0;
