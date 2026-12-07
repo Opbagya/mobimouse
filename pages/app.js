@@ -33,18 +33,29 @@ let settings = {
   sound_volume: 0.7,
   settings_hold_guard: true,
   haptics_enabled: true,
-  desk_sensitivity: 18000,
-  desk_threshold_acc: 0.14,
-  desk_threshold_rot: 0.06,
+  desk_sensitivity: 12500,
+  desk_threshold_acc: 0.16,
+  desk_threshold_rot: 0.08,
   invert_x: false,
   invert_y: false,
   desktop_theme: 'light',
   phone_theme: 'dark',
+  fusion_v: 45,
 };
 
 try {
   const saved = localStorage.getItem('smartmouse_settings');
-  if (saved) settings = { ...settings, ...JSON.parse(saved) };
+  if (saved) {
+    const parsed = JSON.parse(saved);
+    settings = { ...settings, ...parsed };
+    if (!parsed.fusion_v || parsed.fusion_v < 45) {
+      settings.desk_sensitivity = 12500;
+      settings.desk_threshold_acc = 0.16;
+      settings.desk_threshold_rot = 0.08;
+      settings.fusion_v = 45;
+      localStorage.setItem('smartmouse_settings', JSON.stringify(settings));
+    }
+  }
 } catch {}
 
 // ── DOM ──
@@ -1395,6 +1406,7 @@ function bindMouseButton(el, btnIndex) {
     activeId = e.pointerId;
     el.setPointerCapture(e.pointerId);
     el.classList.add('pressed');
+    if (settings.tracking_mode === 'desk') fusion.suppressMotion(85);
     sendButton(btnIndex, 1);
     sound.playClick(true);
     haptic(14);
@@ -1403,6 +1415,7 @@ function bindMouseButton(el, btnIndex) {
     if (activeId !== e.pointerId) return;
     activeId = null;
     el.classList.remove('pressed');
+    if (settings.tracking_mode === 'desk') fusion.suppressMotion(75);
     sendButton(btnIndex, 0);
     sound.playClick(false);
   };
