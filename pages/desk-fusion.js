@@ -1,5 +1,4 @@
-// Sensor-fusion pipeline for sliding phone flat on a table/desk
-// Ported & tuned for 60Hz browser DeviceMotionEvent from VirtCode/SmartMouse
+// 1:1 JavaScript port of VirtCode/SmartMouse Processing.java + Parameters.java
 
 class WindowAverage {
   constructor(maxLen) {
@@ -37,58 +36,48 @@ class WindowAverage3 {
 
 class Trapezoid2 {
   constructor() {
-    this.last = null;
+    this.last = { x: 0, y: 0 };
   }
   step(dt, v) {
-    if (!this.last) {
-      this.last = { x: v.x, y: v.y };
-      return { x: 0, y: 0 };
-    }
     const out = {
       x: 0.5 * (this.last.x + v.x) * dt,
       y: 0.5 * (this.last.y + v.y) * dt,
     };
-    this.last.x = v.x;
-    this.last.y = v.y;
+    this.last = { x: v.x, y: v.y };
     return out;
   }
   reset() {
-    this.last = null;
+    this.last = { x: 0, y: 0 };
   }
 }
 
 class OrThreshold {
-  constructor(holdSamples, accThresh, rotThresh) {
-    this.holdSamples = Math.max(1, holdSamples);
+  constructor(dropoff, accThresh, rotThresh) {
+    this.dropoff = Math.max(1, dropoff);
     this.accThresh = accThresh;
     this.rotThresh = rotThresh;
-    this.counter = 0;
+    this.lastActive = this.dropoff;
   }
   active(acc, rot) {
-    if (acc > this.accThresh || rot > this.rotThresh) {
-      this.counter = this.holdSamples;
-      return true;
-    }
-    if (this.counter > 0) {
-      this.counter--;
-      return true;
-    }
-    return false;
+    if (acc > this.accThresh || rot > this.rotThresh) this.lastActive = 0;
+    else this.lastActive++;
+    return this.lastActive <= this.dropoff;
   }
 }
 
 export class DeskSensorFusion {
   constructor(opts = {}) {
+    // Exact VirtCode/SmartMouse defaults adapted for 60Hz browser events
     this.sensitivity = opts.sensitivity ?? 26000;
-    this.accThreshold = opts.accThreshold ?? 0.05;
-    this.rotThreshold = opts.rotThreshold ?? 0.04;
+    this.accThreshold = opts.accThreshold ?? 0.03;
+    this.rotThreshold = opts.rotThreshold ?? 0.01;
 
-    this.activeGravityAvg = new WindowAverage(12);
-    this.activeNoiseAvg = new WindowAverage(2);
-    this.activeThreshold = new OrThreshold(8, this.accThreshold, this.rotThreshold);
+    this.activeGravityAvg = new WindowAverage(2);
+    this.activeNoiseAvg = new WindowAverage(1);
+    this.activeThreshold = new OrThreshold(6, this.accThreshold, this.rotThreshold);
 
-    this.gravityInactiveAvg = new WindowAverage3(45);
-    this.gravityCurrent = { x: 0, y: 0, z: 9.81 };
+    this.gravityInactiveAvg = new WindowAverage3(60);
+    this.gravityCurrent = null;
 
     this.velTrap = new Trapezoid2();
     this.distTrap = new Trapezoid2();
@@ -103,12 +92,12 @@ export class DeskSensorFusion {
   configure(opts) {
     if (opts.sensitivity !== undefined) this.sensitivity = opts.sensitivity;
     if (opts.accThreshold !== undefined) {
-      this.accThreshold = opts.accThreshold;
-      this.activeThreshold.accThresh = opts.accThreshold;
+      this.accThreshold = Math.min(opts.accThreshold, 0.05);
+      this.activeThreshold.accThresh = this.accThreshold;
     }
     if (opts.rotThreshold !== undefined) {
-      this.rotThreshold = opts.rotThreshold;
-      this.activeThreshold.rotThresh = opts.rotThreshold;
+      this.rotThreshold = Math.min(opts.rotThreshold, 0.02);
+      this.activeThreshold.rotThresh = this.rotThreshold;
     }
   }
 
@@ -125,9 +114,9 @@ export class DeskSensorFusion {
         if (this.calibAccSamples.length > 5) {
           this.calibAccSamples.sort((a, b) => a - b);
           this.calibRotSamples.sort((a, b) => a - b);
-          const idx = Math.floor(this.calibAccSamples.length * 0.9);
-          const accNoise = Math.max(0.06, Math.min(0.35, this.calibAccSamples[idx] * 1.2));
-          const rotNoise = Math.max(0.03, Math.min(0.2, this.calibRotSamples[idx] * 1.2));
+          const idx = Math.floor(this.calibAccSamples.length * 0.92);
+          const accNoise = Math.max(0.025, Math.min(0.15, this.calibAccSamples[idx] * 1.2));
+          const rotNoise = Math.max(0.01, Math.min(0.08, this.calibRotSamples[idx] * 1.2));
           this.accThreshold = accNoise;
           this.rotThreshold = rotNoise;
           this.activeThreshold.accThresh = accNoise;
@@ -145,33 +134,16 @@ export class DeskSensorFusion {
     this.lastActive = false;
   }
 
-  // Use accelerationIncludingGravity (like VirtCode/SmartMouse TYPE_ACCELEROMETER)
-  // and only trust linearAcc if it actually has non-zero readings.
   process(dt, accWithGravity, rotZ, linearAcc = null) {
-    if (dt <= 0 || dt > 0.12) return { dx: 0, dy: 0, active: false };
+    if (dt <= 0 || dt > 0.15) return { dx: 0, dy: 0, active: false };
 
-    let linearX, linearY, dynamicAcc;
-    const useLinear =
-      linearAcc &&
-      linearAcc.x != null &&
-      linearAcc.y != null &&
-      (Math.abs(linearAcc.x) > 0.02 || Math.abs(linearAcc.y) > 0.02);
-
-    if (useLinear) {
-      linearX = linearAcc.x;
-      linearY = linearAcc.y;
-      dynamicAcc = this.activeNoiseAvg.avg(Math.hypot(linearX, linearY));
-    } else {
-      const accMag = Math.hypot(accWithGravity.x, accWithGravity.y);
-      const gravMag = this.activeGravityAvg.avg(accMag);
-      dynamicAcc = this.activeNoiseAvg.avg(Math.abs(accMag - gravMag));
-      if (!this.lastActive) {
-        this.gravityCurrent = this.gravityInactiveAvg.avg(accWithGravity);
-      }
-      linearX = accWithGravity.x - this.gravityCurrent.x;
-      linearY = accWithGravity.y - this.gravityCurrent.y;
+    if (!this.gravityCurrent) {
+      this.gravityCurrent = { ...accWithGravity };
     }
 
+    const accMag = Math.hypot(accWithGravity.x, accWithGravity.y);
+    const gravMag = this.activeGravityAvg.avg(accMag);
+    const dynamicAcc = this.activeNoiseAvg.avg(Math.abs(accMag - gravMag));
     const absRotZ = Math.abs(rotZ);
 
     if (this.calibrating) {
@@ -184,24 +156,31 @@ export class DeskSensorFusion {
     const active = this.activeThreshold.active(dynamicAcc, absRotZ);
 
     if (active) {
-      if (!this.lastActive && !useLinear) this.gravityInactiveAvg.reset();
-    } else if (!useLinear) {
+      if (!this.lastActive) this.gravityInactiveAvg.reset();
+    } else {
       this.gravityCurrent = this.gravityInactiveAvg.avg(accWithGravity);
     }
+
+    const useLinear =
+      linearAcc &&
+      linearAcc.x != null &&
+      linearAcc.y != null &&
+      (Math.abs(linearAcc.x) > 0.02 || Math.abs(linearAcc.y) > 0.02);
+
+    const linearX = useLinear ? linearAcc.x : accWithGravity.x - this.gravityCurrent.x;
+    const linearY = useLinear ? linearAcc.y : accWithGravity.y - this.gravityCurrent.y;
 
     let dx = 0;
     let dy = 0;
 
     if (active) {
-      // Counter-rotate velocity by yaw delta
       const angle = -rotZ * dt;
       const cos = Math.cos(angle);
       const sin = Math.sin(angle);
       const vx = this.velocity.x * cos - this.velocity.y * sin;
       const vy = this.velocity.x * sin + this.velocity.y * cos;
-      // Slight damping prevents runaway drift on long slides
-      this.velocity.x = vx * 0.92;
-      this.velocity.y = vy * 0.92;
+      this.velocity.x = vx;
+      this.velocity.y = vy;
 
       const dv = this.velTrap.step(dt, { x: linearX, y: linearY });
       this.velocity.x += dv.x;

@@ -994,7 +994,7 @@ mouseView.addEventListener('pointermove', (e) => {
     return;
   }
 
-  if ((settings.tracking_mode === 'trackpad' || motionEventCount === 0) && activePointers.size === 1) {
+  if (activePointers.size === 1) {
     const speed = Math.hypot(dx, dy);
     const accel = 1 + 0.07 * Math.min(speed, 14);
     sendMove(dx * settings.sensitivity * accel, dy * settings.sensitivity * accel);
@@ -1162,8 +1162,8 @@ function onDeviceMotion(e) {
   const hasRealSignal =
     Math.abs(accObj.x) > 0.001 ||
     Math.abs(accObj.y) > 0.001 ||
-    (accGrav && accGrav.z != null && Math.abs(accGrav.z) > 0.001) ||
-    (linObj && (Math.abs(linObj.x) > 0.001 || Math.abs(linObj.y) > 0.001));
+    (linObj && (Math.abs(linObj.x) > 0.001 || Math.abs(linObj.y) > 0.001)) ||
+    (rot && rot.alpha != null && Math.abs(rot.alpha) > 0.001);
   if (!hasRealSignal) return;
 
   motionEventCount++;
@@ -1179,7 +1179,7 @@ function onDeviceMotion(e) {
 
   const res = fusion.process(dt, accObj, rotZ, linObj);
   if (motionEventCount % 6 === 0 && sensorLiveDebug) {
-    sensorLiveDebug.textContent = `Sensor x:${accObj.x.toFixed(2)} y:${accObj.y.toFixed(2)} (${motionEventCount})`;
+    sensorLiveDebug.textContent = `Sensor x:${accObj.x.toFixed(2)} y:${accObj.y.toFixed(2)} dx:${res.dx.toFixed(1)} (${motionEventCount})`;
   }
   if (res.active) {
     modeBadge.style.color = 'var(--accent)';
