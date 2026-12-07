@@ -59,6 +59,10 @@ if [ "$OS" = "Darwin" ]; then
 </plist>
 EOF
   codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
+  # Clear any stale TCC entry bound to an older ad-hoc build's CDHash so macOS
+  # prompts cleanly for this exact binary instead of showing a zombie ON toggle.
+  tccutil reset Accessibility com.mobimouse.receiver >/dev/null 2>&1 || true
+  tccutil reset PostEvent com.mobimouse.receiver >/dev/null 2>&1 || true
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" 2>/dev/null || true
   touch "$APP_DIR"
   mdimport "$APP_DIR" 2>/dev/null || true
