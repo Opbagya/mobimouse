@@ -1,4 +1,5 @@
-// 1:1 JavaScript port of VirtCode/SmartMouse Processing.java + Parameters.java
+// 60Hz Browser Sensor-Fusion adapted from VirtCode/SmartMouse
+// Uses stationary 3D gravity baseline (handles camera-bump tilt) + ZUPT + Trapezoid integration
 
 class WindowAverage {
   constructor(maxLen) {
@@ -67,16 +68,12 @@ class OrThreshold {
 
 export class DeskSensorFusion {
   constructor(opts = {}) {
-    // Exact VirtCode/SmartMouse defaults adapted for 60Hz browser events
-    this.sensitivity = opts.sensitivity ?? 26000;
-    this.accThreshold = opts.accThreshold ?? 0.03;
-    this.rotThreshold = opts.rotThreshold ?? 0.01;
+    this.sensitivity = opts.sensitivity ?? 18000;
+    this.accThreshold = opts.accThreshold ?? 0.14;
+    this.rotThreshold = opts.rotThreshold ?? 0.06;
 
-    this.activeGravityAvg = new WindowAverage(2);
-    this.activeNoiseAvg = new WindowAverage(1);
     this.activeThreshold = new OrThreshold(6, this.accThreshold, this.rotThreshold);
-
-    this.gravityInactiveAvg = new WindowAverage3(60);
+    this.gravityInactiveAvg = new WindowAverage3(90);
     this.gravityCurrent = null;
 
     this.velTrap = new Trapezoid2();
@@ -92,20 +89,21 @@ export class DeskSensorFusion {
   configure(opts) {
     if (opts.sensitivity !== undefined) this.sensitivity = opts.sensitivity;
     if (opts.accThreshold !== undefined) {
-      this.accThreshold = Math.min(opts.accThreshold, 0.05);
+      this.accThreshold = Math.min(Math.max(opts.accThreshold, 0.08), 0.3);
       this.activeThreshold.accThresh = this.accThreshold;
     }
     if (opts.rotThreshold !== undefined) {
-      this.rotThreshold = Math.min(opts.rotThreshold, 0.02);
+      this.rotThreshold = Math.min(Math.max(opts.rotThreshold, 0.03), 0.2);
       this.activeThreshold.rotThresh = this.rotThreshold;
     }
   }
 
-  startCalibration(durationMs = 1500) {
+  startCalibration(durationMs = 1400) {
     this.calibrating = true;
     this.calibAccSamples = [];
     this.calibRotSamples = [];
     this.gravityInactiveAvg.reset();
+    this.gravityCurrent = null;
     this.resetMotion();
 
     return new Promise((resolve) => {
@@ -115,8 +113,8 @@ export class DeskSensorFusion {
           this.calibAccSamples.sort((a, b) => a - b);
           this.calibRotSamples.sort((a, b) => a - b);
           const idx = Math.floor(this.calibAccSamples.length * 0.92);
-          const accNoise = Math.max(0.025, Math.min(0.15, this.calibAccSamples[idx] * 1.2));
-          const rotNoise = Math.max(0.01, Math.min(0.08, this.calibRotSamples[idx] * 1.2));
+          const accNoise = Math.max(0.10, Math.min(0.45, this.calibAccSamples[idx] * 1.35));
+          const rotNoise = Math.max(0.04, Math.min(0.25, this.calibRotSamples[idx] * 1.35));
           this.accThreshold = accNoise;
           this.rotThreshold = rotNoise;
           this.activeThreshold.accThresh = accNoise;
@@ -135,40 +133,40 @@ export class DeskSensorFusion {
   }
 
   process(dt, accWithGravity, rotZ, linearAcc = null) {
-    if (dt <= 0 || dt > 0.15) return { dx: 0, dy: 0, active: false };
+    if (dt <= 0 || dt > 0.15) return { dx: 0, dy: 0, active: false, dyn: 0 };
 
     if (!this.gravityCurrent) {
-      this.gravityCurrent = { ...accWithGravity };
-    }
-
-    const accMag = Math.hypot(accWithGravity.x, accWithGravity.y);
-    const gravMag = this.activeGravityAvg.avg(accMag);
-    const dynamicAcc = this.activeNoiseAvg.avg(Math.abs(accMag - gravMag));
-    const absRotZ = Math.abs(rotZ);
-
-    if (this.calibrating) {
-      this.calibAccSamples.push(dynamicAcc);
-      this.calibRotSamples.push(absRotZ);
       this.gravityCurrent = this.gravityInactiveAvg.avg(accWithGravity);
-      return { dx: 0, dy: 0, active: false };
-    }
-
-    const active = this.activeThreshold.active(dynamicAcc, absRotZ);
-
-    if (active) {
-      if (!this.lastActive) this.gravityInactiveAvg.reset();
-    } else {
-      this.gravityCurrent = this.gravityInactiveAvg.avg(accWithGravity);
+      return { dx: 0, dy: 0, active: false, dyn: 0 };
     }
 
     const useLinear =
       linearAcc &&
       linearAcc.x != null &&
       linearAcc.y != null &&
-      (Math.abs(linearAcc.x) > 0.02 || Math.abs(linearAcc.y) > 0.02);
+      (Math.abs(linearAcc.x) > 0.03 || Math.abs(linearAcc.y) > 0.03);
 
     const linearX = useLinear ? linearAcc.x : accWithGravity.x - this.gravityCurrent.x;
     const linearY = useLinear ? linearAcc.y : accWithGravity.y - this.gravityCurrent.y;
+    const dynamicAcc = Math.hypot(linearX, linearY);
+    const absRotZ = Math.abs(rotZ);
+
+    if (this.calibrating) {
+      this.calibAccSamples.push(dynamicAcc);
+      this.calibRotSamples.push(absRotZ);
+      this.gravityCurrent = this.gravityInactiveAvg.avg(accWithGravity);
+      return { dx: 0, dy: 0, active: false, dyn: dynamicAcc };
+    }
+
+    const active = this.activeThreshold.active(dynamicAcc, absRotZ);
+
+    if (active) {
+      if (!this.lastActive) {
+        this.gravityInactiveAvg.reset();
+      }
+    } else {
+      this.gravityCurrent = this.gravityInactiveAvg.avg(accWithGravity);
+    }
 
     let dx = 0;
     let dy = 0;
@@ -196,6 +194,6 @@ export class DeskSensorFusion {
     }
 
     this.lastActive = active;
-    return { dx, dy, active };
+    return { dx, dy, active, dyn: dynamicAcc };
   }
 }

@@ -1127,6 +1127,7 @@ scrollWheel.addEventListener('pointercancel', releaseWheel);
 // ── Table / Desk Sensor Fusion Mode ──
 let motionListenerActive = false;
 let motionEventCount = 0;
+let motionSentCount = 0;
 let sensorCheckTimer = null;
 let lastMotionTs = 0;
 
@@ -1178,17 +1179,18 @@ function onDeviceMotion(e) {
   const rotZ = rot && rot.alpha != null ? (rot.alpha * Math.PI) / 180 : 0;
 
   const res = fusion.process(dt, accObj, rotZ, linObj);
-  if (motionEventCount % 6 === 0 && sensorLiveDebug) {
-    sensorLiveDebug.textContent = `Sensor x:${accObj.x.toFixed(2)} y:${accObj.y.toFixed(2)} dx:${res.dx.toFixed(1)} (${motionEventCount})`;
-  }
   if (res.active) {
     modeBadge.style.color = 'var(--accent)';
     if (Math.abs(res.dx) > 0.01 || Math.abs(res.dy) > 0.01) {
       const scale = settings.sensitivity / 1.4;
       sendMove(res.dx * scale, res.dy * scale);
+      motionSentCount++;
     }
   } else {
     modeBadge.style.color = '';
+  }
+  if (motionEventCount % 6 === 0 && sensorLiveDebug) {
+    sensorLiveDebug.textContent = `Events:${motionEventCount} Dyn:${(res.dyn || 0).toFixed(2)} ${res.active ? 'ACTIVE' : 'idle'} Sent:${motionSentCount}`;
   }
 }
 
