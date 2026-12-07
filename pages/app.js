@@ -32,9 +32,11 @@ let settings = {
   sound_volume: 0.7,
   settings_hold_guard: true,
   haptics_enabled: true,
-  desk_sensitivity: 24000,
-  desk_threshold_acc: 0.08,
-  desk_threshold_rot: 0.05,
+  desk_sensitivity: 16000,
+  desk_threshold_acc: 0.14,
+  desk_threshold_rot: 0.06,
+  invert_x: false,
+  invert_y: false,
 };
 
 try {
@@ -114,6 +116,8 @@ const vSensitivity = document.getElementById('vSensitivity');
 const sScrollSpeed = document.getElementById('sScrollSpeed');
 const vScrollSpeed = document.getElementById('vScrollSpeed');
 const sNaturalScroll = document.getElementById('sNaturalScroll');
+const sInvertX = document.getElementById('sInvertX');
+const sInvertY = document.getElementById('sInvertY');
 const sBtnHeight = document.getElementById('sBtnHeight');
 const vBtnHeight = document.getElementById('vBtnHeight');
 const sBtnOffset = document.getElementById('sBtnOffset');
@@ -1410,6 +1414,8 @@ function applySettingsToUI() {
     sensitivity: settings.desk_sensitivity,
     accThreshold: settings.desk_threshold_acc,
     rotThreshold: settings.desk_threshold_rot,
+    invertX: !!settings.invert_x,
+    invertY: !!settings.invert_y,
   });
 
   modeBadge.textContent = settings.tracking_mode === 'desk' ? 'TABLE / DESK' : 'TRACKPAD';
@@ -1428,6 +1434,8 @@ function applySettingsToUI() {
   sScrollSpeed.value = settings.scroll_speed;
   vScrollSpeed.textContent = `${Number(settings.scroll_speed).toFixed(1)}x`;
   sNaturalScroll.checked = settings.natural_scroll;
+  if (sInvertX) sInvertX.checked = !!settings.invert_x;
+  if (sInvertY) sInvertY.checked = !!settings.invert_y;
 
   sBtnHeight.value = settings.button_height_pct;
   vBtnHeight.textContent = `${settings.button_height_pct}%`;
@@ -1464,6 +1472,8 @@ modeButtons.forEach((btn) => {
 sSensitivity.addEventListener('input', () => pushSettings({ sensitivity: parseFloat(sSensitivity.value) }));
 sScrollSpeed.addEventListener('input', () => pushSettings({ scroll_speed: parseFloat(sScrollSpeed.value) }));
 sNaturalScroll.addEventListener('change', () => pushSettings({ natural_scroll: sNaturalScroll.checked }));
+if (sInvertX) sInvertX.addEventListener('change', () => pushSettings({ invert_x: sInvertX.checked }));
+if (sInvertY) sInvertY.addEventListener('change', () => pushSettings({ invert_y: sInvertY.checked }));
 sBtnHeight.addEventListener('input', () => pushSettings({ button_height_pct: parseInt(sBtnHeight.value, 10) }));
 sBtnOffset.addEventListener('input', () => pushSettings({ button_offset_px: parseInt(sBtnOffset.value, 10) }));
 sScrollWidth.addEventListener('input', () => pushSettings({ scroll_width_pct: parseInt(sScrollWidth.value, 10) }));
