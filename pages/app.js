@@ -77,6 +77,10 @@ const scanHint = document.getElementById('scanHint');
 const backToHubBtn = document.getElementById('backToHubBtn');
 const deskActions = document.getElementById('deskActions');
 const calibrateBtn = document.getElementById('calibrateBtn');
+const sensorAlert = document.getElementById('sensorAlert');
+const sensorAlertText = document.getElementById('sensorAlertText');
+const allowSensorsBtn = document.getElementById('allowSensorsBtn');
+const switchTrackpadBtn = document.getElementById('switchTrackpadBtn');
 
 const leftBtn = document.getElementById('leftBtn');
 const rightBtn = document.getElementById('rightBtn');
@@ -1121,7 +1125,27 @@ scrollWheel.addEventListener('pointercancel', releaseWheel);
 
 // ── Table / Desk Sensor Fusion Mode ──
 let motionListenerActive = false;
+let motionEventCount = 0;
+let sensorCheckTimer = null;
 let lastMotionTs = 0;
+
+function scheduleSensorHealthCheck() {
+  clearTimeout(sensorCheckTimer);
+  if (settings.tracking_mode !== 'desk') {
+    sensorAlert.classList.add('hidden');
+    return;
+  }
+  sensorCheckTimer = setTimeout(() => {
+    if (settings.tracking_mode === 'desk' && motionEventCount === 0 && isTransportOpen()) {
+      const needsIosTap = typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function';
+      sensorAlertText.textContent = needsIosTap
+        ? 'Tap Allow Sensors so moving your phone on the table moves the cursor.'
+        : 'Browser blocked motion sensors (check Brave/Chrome Site Settings → Motion sensors), or switch to Trackpad.';
+      allowSensorsBtn.classList.toggle('hidden', !needsIosTap);
+      sensorAlert.classList.remove('hidden');
+    }
+  }, 1400);
+}
 
 function onDeviceMotion(e) {
   if (settings.tracking_mode !== 'desk') return;
@@ -1129,6 +1153,11 @@ function onDeviceMotion(e) {
   const linAcc = e.acceleration;
   const rot = e.rotationRate;
   if ((!accGrav || accGrav.x == null) && (!linAcc || linAcc.x == null)) return;
+
+  motionEventCount++;
+  if (motionEventCount === 1) {
+    sensorAlert.classList.add('hidden');
+  }
 
   const now = performance.now();
   const dt = lastMotionTs ? (now - lastMotionTs) / 1000 : 0.016;
@@ -1139,9 +1168,14 @@ function onDeviceMotion(e) {
   const linObj = linAcc && linAcc.x != null ? { x: linAcc.x, y: linAcc.y, z: linAcc.z || 0 } : null;
 
   const res = fusion.process(dt, accObj, rotZ, linObj);
-  if (res.active && (Math.abs(res.dx) > 0.02 || Math.abs(res.dy) > 0.02)) {
-    const scale = settings.sensitivity / 1.4;
-    sendMove(res.dx * scale, res.dy * scale);
+  if (res.active) {
+    modeBadge.style.color = 'var(--accent)';
+    if (Math.abs(res.dx) > 0.01 || Math.abs(res.dy) > 0.01) {
+      const scale = settings.sensitivity / 1.4;
+      sendMove(res.dx * scale, res.dy * scale);
+    }
+  } else {
+    modeBadge.style.color = '';
   }
 }
 
@@ -1149,23 +1183,37 @@ async function enableDeskSensors() {
   if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
     try {
       const perm = await DeviceMotionEvent.requestPermission();
-      if (perm !== 'granted') return;
-    } catch { return; }
+      if (perm !== 'granted') {
+        scheduleSensorHealthCheck();
+        return;
+      }
+    } catch {
+      scheduleSensorHealthCheck();
+      return;
+    }
   }
   if (!motionListenerActive) {
     window.addEventListener('devicemotion', onDeviceMotion);
     motionListenerActive = true;
   }
+  scheduleSensorHealthCheck();
 }
 
 if (settings.tracking_mode === 'desk') {
   enableDeskSensors();
 }
-mouseView.addEventListener('pointerdown', () => {
-  if (settings.tracking_mode === 'desk' && !motionListenerActive) {
+// Capture-phase listener ensures iOS requestPermission runs even when tapping L/R buttons
+window.addEventListener('pointerdown', () => {
+  if (settings.tracking_mode === 'desk' && motionEventCount === 0) {
     enableDeskSensors();
   }
-}, { passive: true });
+}, { capture: true, passive: true });
+
+allowSensorsBtn.addEventListener('click', () => enableDeskSensors());
+switchTrackpadBtn.addEventListener('click', () => {
+  sensorAlert.classList.add('hidden');
+  pushSettings({ tracking_mode: 'trackpad' });
+});
 
 calibrateBtn.addEventListener('click', async () => {
   await enableDeskSensors();

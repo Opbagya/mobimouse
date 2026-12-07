@@ -79,13 +79,13 @@ class OrThreshold {
 
 export class DeskSensorFusion {
   constructor(opts = {}) {
-    this.sensitivity = opts.sensitivity ?? 24000;
-    this.accThreshold = opts.accThreshold ?? 0.08;
-    this.rotThreshold = opts.rotThreshold ?? 0.05;
+    this.sensitivity = opts.sensitivity ?? 26000;
+    this.accThreshold = opts.accThreshold ?? 0.05;
+    this.rotThreshold = opts.rotThreshold ?? 0.04;
 
-    this.activeGravityAvg = new WindowAverage(4);
+    this.activeGravityAvg = new WindowAverage(12);
     this.activeNoiseAvg = new WindowAverage(2);
-    this.activeThreshold = new OrThreshold(5, this.accThreshold, this.rotThreshold);
+    this.activeThreshold = new OrThreshold(8, this.accThreshold, this.rotThreshold);
 
     this.gravityInactiveAvg = new WindowAverage3(45);
     this.gravityCurrent = { x: 0, y: 0, z: 9.81 };

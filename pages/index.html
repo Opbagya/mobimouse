@@ -318,6 +318,13 @@
 
       <div class="desk-actions hidden" id="deskActions">
         <button type="button" class="calibrate-btn" id="calibrateBtn">Calibrate Table Sensors (Hold Still)</button>
+        <div id="sensorAlert" class="hidden" style="margin-top:6px;padding:10px 12px;border-radius:12px;background:rgba(24,27,31,0.95);border:1px solid var(--warn);max-width:300px;font-size:12px;color:var(--text);">
+          <div id="sensorAlertText" style="margin-bottom:8px;color:var(--warn);">Motion sensors are blocked by your browser.</div>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-accent hidden" id="allowSensorsBtn" style="padding:6px 12px;font-size:12px;">Allow Sensors</button>
+            <button type="button" class="btn" id="switchTrackpadBtn" style="padding:6px 12px;font-size:12px;">Use Trackpad</button>
+          </div>
+        </div>
       </div>
     </div>
   </main>
