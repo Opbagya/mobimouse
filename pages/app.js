@@ -20,7 +20,7 @@ let targetHost = params.get('host') || localStorage.getItem('smartmouse_host') |
 if (!targetHost && location.port === '8787') targetHost = location.hostname;
 if (!targetHost && location.port === '8788') targetHost = location.hostname;
 
-let settings = {
+const DEFAULT_SETTINGS = {
   tracking_mode: 'desk',
   sensitivity: 1.4,
   scroll_speed: 1.0,
@@ -43,16 +43,18 @@ let settings = {
   fusion_v: 45,
 };
 
+let settings = { ...DEFAULT_SETTINGS };
+
 try {
   const saved = localStorage.getItem('smartmouse_settings');
   if (saved) {
     const parsed = JSON.parse(saved);
-    settings = { ...settings, ...parsed };
+    settings = { ...DEFAULT_SETTINGS, ...parsed };
     if (!parsed.fusion_v || parsed.fusion_v < 45) {
-      settings.desk_sensitivity = 12500;
-      settings.desk_threshold_acc = 0.16;
-      settings.desk_threshold_rot = 0.08;
-      settings.fusion_v = 45;
+      settings.desk_sensitivity = DEFAULT_SETTINGS.desk_sensitivity;
+      settings.desk_threshold_acc = DEFAULT_SETTINGS.desk_threshold_acc;
+      settings.desk_threshold_rot = DEFAULT_SETTINGS.desk_threshold_rot;
+      settings.fusion_v = DEFAULT_SETTINGS.fusion_v;
       localStorage.setItem('smartmouse_settings', JSON.stringify(settings));
     }
   }
@@ -162,6 +164,8 @@ const sSoundVol = document.getElementById('sSoundVol');
 const vSoundVol = document.getElementById('vSoundVol');
 const sHoldGuard = document.getElementById('sHoldGuard');
 const sHaptics = document.getElementById('sHaptics');
+const resetDefaultsBtn = document.getElementById('resetDefaultsBtn');
+const resetDefaultsNote = document.getElementById('resetDefaultsNote');
 
 // ── View & History Navigation ──
 let cameFromMouse = false;
@@ -178,6 +182,8 @@ function updateThemeColorMeta() {
 
 function showMouseView() {
   cameFromMouse = false;
+  document.documentElement.dataset.view = 'mouse';
+  document.documentElement.dataset.phoneTheme = settings.phone_theme === 'light' ? 'light' : 'dark';
   wallpaperLayer.classList.remove('hidden');
   wallpaperDim.classList.remove('hidden');
   hubBackBtn.classList.add('hidden');
@@ -189,6 +195,7 @@ function showMouseView() {
 
 function showHubView(fromMouse = false) {
   cameFromMouse = fromMouse;
+  document.documentElement.dataset.view = 'hub';
   wallpaperLayer.classList.add('hidden');
   wallpaperDim.classList.add('hidden');
   hubBackBtn.classList.toggle('hidden', !fromMouse);
@@ -196,7 +203,7 @@ function showHubView(fromMouse = false) {
   hubView.classList.remove('hidden');
   switchViewBtn.textContent = 'Mouse mode';
   updateThemeColorMeta();
-  window.scrollTo(0, 0);
+  window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
 function syncSettingsAppearance() {
@@ -207,15 +214,38 @@ function syncSettingsAppearance() {
   settingsSheet.dataset.sheetTheme = sheetTheme;
 }
 
+let sheetGuardUntil = 0;
+
 function openSettings() {
+  if (!settingsSheet.classList.contains('hidden')) return;
+  if (volumePopover) volumePopover.classList.add('hidden');
   syncSettingsAppearance();
+  sheetGuardUntil = performance.now() + 340;
   settingsSheet.classList.remove('hidden');
-  try { history.pushState({ view: 'settings' }, ''); } catch {}
+  if (settingsSheet.scrollTop) settingsSheet.scrollTop = 0;
+  try {
+    if (history.state?.view !== 'settings') {
+      history.pushState({ view: 'settings' }, '');
+    }
+  } catch {}
 }
 
-function closeSettings() {
+function closeSettings(fromPopstate = false) {
+  if (settingsSheet.classList.contains('hidden')) return;
   settingsSheet.classList.add('hidden');
+  try {
+    if (!fromPopstate && history.state?.view === 'settings') {
+      history.replaceState(null, '');
+    }
+  } catch {}
 }
+
+settingsSheet.addEventListener('click', (e) => {
+  if (performance.now() < sheetGuardUntil) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);
 
 if (params.get('mode') === 'mouse' || params.get('host') || isStandalone || isMobile) {
   showMouseView();
@@ -229,9 +259,9 @@ backToHubBtn.addEventListener('click', () => {
 });
 hubBackBtn.addEventListener('click', showMouseView);
 hubSettingsBtn.addEventListener('click', openSettings);
-settingsBackBtn.addEventListener('click', closeSettings);
+settingsBackBtn.addEventListener('click', () => closeSettings(false));
 switchViewBtn.addEventListener('click', () => {
-  closeSettings();
+  closeSettings(false);
   if (mouseView.classList.contains('hidden')) showMouseView();
   else {
     showHubView(true);
@@ -1670,7 +1700,7 @@ async function toggleGameMode() {
 gameModeBtn.addEventListener('click', toggleGameMode);
 window.addEventListener('popstate', () => {
   if (!settingsSheet.classList.contains('hidden')) {
-    closeSettings();
+    closeSettings(true);
     return;
   }
   if (cameFromMouse && !hubView.classList.contains('hidden')) {
@@ -1695,10 +1725,16 @@ function bindHoldGuard(triggerEl, ringEl, onOpen) {
   let timer = null;
   let raf = null;
   let start = 0;
+  let startX = 0;
+  let startY = 0;
+  let activePtrId = null;
+  let swallowClickUntil = 0;
 
   const reset = () => {
+    activePtrId = null;
     ringEl.style.strokeDashoffset = RING_CIRC;
     clearTimeout(timer);
+    timer = null;
     cancelAnimationFrame(raf);
   };
 
@@ -1709,10 +1745,15 @@ function bindHoldGuard(triggerEl, ringEl, onOpen) {
   };
 
   triggerEl.addEventListener('pointerdown', (e) => {
-    if (isPalm(e)) return;
+    if (isPalm(e) || activePtrId !== null) return;
     e.stopPropagation();
     sound.unlock();
+    activePtrId = e.pointerId;
+    startX = e.clientX;
+    startY = e.clientY;
     if (!settings.settings_hold_guard) {
+      reset();
+      swallowClickUntil = performance.now() + 360;
       onOpen();
       return;
     }
@@ -1720,25 +1761,42 @@ function bindHoldGuard(triggerEl, ringEl, onOpen) {
     animate();
     timer = setTimeout(() => {
       reset();
+      swallowClickUntil = performance.now() + 360;
       haptic(18);
       onOpen();
     }, HOLD_MS);
   });
 
-  triggerEl.addEventListener('pointerup', reset);
+  triggerEl.addEventListener('pointermove', (e) => {
+    if (activePtrId !== e.pointerId) return;
+    if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) reset();
+  });
+
+  triggerEl.addEventListener('pointerup', (e) => {
+    if (activePtrId === e.pointerId) reset();
+  });
   triggerEl.addEventListener('pointercancel', reset);
   triggerEl.addEventListener('pointerleave', reset);
+  triggerEl.addEventListener('click', (e) => {
+    if (performance.now() < swallowClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('blur', reset);
+  document.addEventListener('visibilitychange', reset);
 }
 
 bindHoldGuard(settingsTrigger, holdRing, openSettings);
 bindHoldGuard(volumeTrigger, volHoldRing, () => {
+  if (!settingsSheet.classList.contains('hidden')) closeSettings(false);
   volumePopover.classList.toggle('hidden');
   if (!volumePopover.classList.contains('hidden') && isTransportOpen()) {
     sendControl({ type: 'get_volume' });
   }
 });
 
-closeSettingsBtn.addEventListener('click', closeSettings);
+closeSettingsBtn.addEventListener('click', () => closeSettings(false));
 volCloseBtn.addEventListener('click', () => volumePopover.classList.add('hidden'));
 
 // ── Calibrated 270-deg Rotary Volume Knob (-135deg = 0% to +135deg = 100%) ──
@@ -1827,6 +1885,7 @@ volMuteBtn.addEventListener('click', () => {
 // ── Settings Sync ──
 function applySettingsToUI() {
   document.documentElement.dataset.desktopTheme = settings.desktop_theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.phoneTheme = settings.phone_theme === 'light' ? 'light' : 'dark';
   mouseView.dataset.phoneTheme = settings.phone_theme === 'light' ? 'light' : 'dark';
   if (desktopThemeBtn) {
     desktopThemeBtn.textContent = settings.desktop_theme === 'dark' ? 'Light mode' : 'Dark mode';
@@ -1928,5 +1987,24 @@ sSoundEnabled.addEventListener('change', () => pushSettings({ sound_enabled: sSo
 sSoundVol.addEventListener('input', () => pushSettings({ sound_volume: parseFloat(sSoundVol.value) }));
 sHoldGuard.addEventListener('change', () => pushSettings({ settings_hold_guard: sHoldGuard.checked }));
 sHaptics.addEventListener('change', () => pushSettings({ haptics_enabled: sHaptics.checked }));
+
+if (resetDefaultsBtn) {
+  let resetMsgTimer = null;
+  resetDefaultsBtn.addEventListener('click', () => {
+    localStorage.removeItem('smartmouse_wallpaper');
+    localStorage.removeItem('smartmouse_wp_dim');
+    fusion.resetMotion();
+    pushSettings({ ...DEFAULT_SETTINGS });
+    sound.playClick(true);
+    haptic(16);
+    resetDefaultsBtn.textContent = 'Defaults restored';
+    if (resetDefaultsNote) resetDefaultsNote.textContent = 'All configuration and appearance settings are back to defaults.';
+    clearTimeout(resetMsgTimer);
+    resetMsgTimer = setTimeout(() => {
+      resetDefaultsBtn.textContent = 'Reset to defaults';
+      if (resetDefaultsNote) resetDefaultsNote.textContent = 'Restores speed, scroll, layout, theme, and wallpaper back to defaults.';
+    }, 2200);
+  });
+}
 
 applySettingsToUI();

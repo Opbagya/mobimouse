@@ -9,6 +9,29 @@
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" id="themeColorMeta" content="#F7F7F4" />
   <title>MobiMouse: Use your phone like a real mouse</title>
+  <script>
+    (function () {
+      try {
+        var qs = new URLSearchParams(location.search);
+        var isMob = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+          (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+        var standalone = (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches)) || window.navigator.standalone === true;
+        var inMouse = qs.get('mode') === 'mouse' || qs.has('host') || standalone || isMob;
+        var saved = {};
+        try { saved = JSON.parse(localStorage.getItem('smartmouse_settings') || '{}') || {}; } catch (e) {}
+        var dTheme = saved.desktop_theme === 'dark' ? 'dark' : 'light';
+        var pTheme = saved.phone_theme === 'light' ? 'light' : 'dark';
+        var root = document.documentElement;
+        root.dataset.desktopTheme = dTheme;
+        root.dataset.phoneTheme = pTheme;
+        root.dataset.view = inMouse ? 'mouse' : 'hub';
+        var meta = document.getElementById('themeColorMeta');
+        if (meta) {
+          meta.content = inMouse ? (pTheme === 'light' ? '#F7F7F4' : '#14161A') : (dTheme === 'dark' ? '#111315' : '#F7F7F4');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
@@ -387,7 +410,6 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
           <span>Back</span>
         </button>
-        <h2 class="sheet-title">Settings</h2>
       </div>
       <div class="sheet-head-right">
         <button type="button" class="btn-text-quiet" id="switchViewBtn">Setup guide</button>
@@ -566,6 +588,13 @@
           <button type="button" class="btn btn-accent" id="phoneConnectBtn">Connect</button>
         </div>
         <button type="button" class="btn btn-danger hidden" id="disconnectBtn" style="margin-top:6px;">Disconnect from computer</button>
+      </div>
+
+      <div class="divider"></div>
+      <div class="section-title">Defaults</div>
+      <div class="setting-group">
+        <button type="button" class="btn btn-reset" id="resetDefaultsBtn" style="width:100%;">Reset to defaults</button>
+        <div class="toggle-sub" id="resetDefaultsNote">Restores speed, scroll, layout, theme, and wallpaper back to defaults.</div>
       </div>
     </div>
   </aside>

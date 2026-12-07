@@ -981,6 +981,16 @@ html[data-desktop-theme="dark"] .mac-titlebar {
   background: #14171A;
 }
 
+html[data-view="mouse"],
+html[data-view="mouse"] body {
+  background: #14161A;
+}
+
+html[data-view="mouse"][data-phone-theme="light"],
+html[data-view="mouse"][data-phone-theme="light"] body {
+  background: #F7F7F4;
+}
+
 /* ── Phone Mouse Controller Surface (Dark default, Light optional) ── */
 .mouse-view {
   --m-surface: #1A1D22;
@@ -998,6 +1008,8 @@ html[data-desktop-theme="dark"] .mac-titlebar {
   inset: 0;
   height: 100dvh;
   z-index: 10;
+  background: var(--m-surface);
+  contain: layout style;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -1416,8 +1428,6 @@ html[data-desktop-theme="dark"] .mac-titlebar {
   border-color: var(--m-border-strong);
   color: var(--m-text);
 }
-  touch-action: pan-y;
-}
 
 .connect-card h3 {
   margin: 0 0 6px;
@@ -1583,6 +1593,7 @@ html[data-desktop-theme="dark"] .mac-titlebar {
   color: var(--text);
   display: flex;
   flex-direction: column;
+  contain: layout style;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
   touch-action: pan-y;
@@ -1698,7 +1709,12 @@ html[data-desktop-theme="dark"] .mac-titlebar {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  -webkit-overflow-scrolling: touch;
+}
+
+.btn-reset {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  color: var(--text);
 }
 
 .section-title {
