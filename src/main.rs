@@ -100,6 +100,8 @@ async fn main() {
     {
         if !no_open {
             let _ = open::that(format!("http://127.0.0.1:{HTTP_PORT}/connect"));
+            // Keep process alive briefly so macOS LaunchServices finishes handoff without "not open anymore"
+            std::thread::sleep(std::time::Duration::from_millis(1500));
         }
         return;
     }
