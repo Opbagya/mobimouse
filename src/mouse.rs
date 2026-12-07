@@ -31,19 +31,45 @@ impl MouseBtn {
 
 /// macOS Accessibility permission ("control this computer").
 ///
-/// We deliberately use the CoreGraphics preflight/request pair instead of
-/// `AXIsProcessTrustedWithOptions`. That older call needs a hand-built
-/// CoreFoundation dictionary and, when the app is not trusted yet, it crashed
-/// inside HIServices (`EXC_BAD_ACCESS` in `CFGetTypeID`) — which meant a fresh
-/// install died before it could serve a single request. These two functions
-/// take no arguments, so there is nothing to get wrong, and they are safe to
-/// call from any thread.
+/// Two rules learned the hard way:
+///  1. The CoreFoundation dictionary must be built with the *type* callbacks
+///     (`kCFTypeDictionaryKeyCallBacks`). With `NULL` callbacks the keys are
+///     compared by pointer, `AXIsProcessTrustedWithOptions` fails to find
+///     `AXTrustedCheckOptionPrompt`, and macOS segfaults inside `CFGetTypeID`
+///     — which killed the app on first launch for every new user.
+///  2. It has to run on the main thread so the system dialog is attached to
+///     the app properly.
 #[cfg(target_os = "macos")]
 mod macos_access {
+    use std::ffi::c_void;
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+    }
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
         fn CGPreflightPostEventAccess() -> bool;
-        fn CGRequestPostEventAccess() -> bool;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFBooleanTrue: *const c_void;
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        fn CFStringCreateWithCString(
+            alloc: *const c_void,
+            c_str: *const i8,
+            encoding: u32,
+        ) -> *const c_void;
+        fn CFDictionaryCreate(
+            allocator: *const c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            num_values: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *const c_void;
+        fn CFRelease(cf: *const c_void);
     }
 
     /// Is MobiMouse already allowed to move the cursor? Never shows UI.
@@ -51,11 +77,38 @@ mod macos_access {
         unsafe { CGPreflightPostEventAccess() }
     }
 
-    /// Ask macOS once. The first call shows the system "MobiMouse would like to
-    /// control this computer" dialog; later calls just report the answer.
-    /// Must run on the main thread so the prompt is attached to the app.
+    /// Show the real macOS "would like to control this computer" dialog and
+    /// add MobiMouse to the Accessibility list. Returns the current answer
+    /// (usually `false` until the user clicks Allow).
     pub fn request() -> bool {
-        unsafe { CGRequestPostEventAccess() }
+        unsafe {
+            let key = CFStringCreateWithCString(
+                std::ptr::null(),
+                b"AXTrustedCheckOptionPrompt\0".as_ptr() as *const i8,
+                0x08000100, // kCFStringEncodingUTF8
+            );
+            if key.is_null() {
+                return granted();
+            }
+            let keys = [key];
+            let values = [kCFBooleanTrue];
+            let dict = CFDictionaryCreate(
+                std::ptr::null(),
+                keys.as_ptr(),
+                values.as_ptr(),
+                1,
+                &kCFTypeDictionaryKeyCallBacks as *const c_void,
+                &kCFTypeDictionaryValueCallBacks as *const c_void,
+            );
+            if dict.is_null() {
+                CFRelease(key);
+                return granted();
+            }
+            let trusted = AXIsProcessTrustedWithOptions(dict);
+            CFRelease(dict);
+            CFRelease(key);
+            trusted
+        }
     }
 
     pub fn open_settings() {
