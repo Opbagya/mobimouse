@@ -67,7 +67,6 @@ const hubSettingsBtn = document.getElementById('hubSettingsBtn');
 const statusDot = document.getElementById('statusDot');
 const statusText = document.getElementById('statusText');
 const latencyText = document.getElementById('latencyText');
-const modeBadge = document.getElementById('modeBadge');
 const phoneConnectCard = document.getElementById('phoneConnectCard');
 const pinCard = document.getElementById('pinCard');
 const pinInput = document.getElementById('pinInput');
@@ -1275,7 +1274,7 @@ let maxPointersInGesture = 0;
 
 mouseView.addEventListener('pointerdown', (e) => {
   if (!authUnlocked || settings.tracking_mode === 'desk') return;
-  if (e.target.closest('.button-cluster, .top-bar, .corner-settings-btn, .corner-vol-btn, .volume-popover, .desk-actions, .connect-card, .settings-sheet, #modeBadge')) {
+  if (e.target.closest('.button-cluster, .top-bar, .corner-settings-btn, .corner-vol-btn, .volume-popover, .desk-actions, .connect-card, .settings-sheet')) {
     return;
   }
   if (isPalm(e)) return;
@@ -1513,16 +1512,14 @@ function onDeviceMotion(e) {
 
   const res = fusion.process(dt, accObj, rotZ, linObj);
   if (res.active) {
-    modeBadge.style.color = 'var(--accent)';
     if (Math.abs(res.dx) > 0.01 || Math.abs(res.dy) > 0.01) {
       const scale = settings.sensitivity / 1.4;
       sendMove(res.dx * scale, res.dy * scale);
       motionSentCount++;
     }
-  } else {
-    modeBadge.style.color = '';
   }
-  if (motionEventCount % 6 === 0 && sensorLiveDebug) {
+  if (DEBUG && motionEventCount % 6 === 0 && sensorLiveDebug) {
+    sensorLiveDebug.classList.remove('hidden');
     sensorLiveDebug.textContent = `Events:${motionEventCount} Dyn:${(res.dyn || 0).toFixed(2)} ${res.active ? 'ACTIVE' : 'idle'} Sent:${motionSentCount}`;
   }
 }
@@ -1575,15 +1572,6 @@ calibrateBtn.addEventListener('click', async () => {
   calibrateBtn.textContent = 'Calibrated! Tap to Re-Calibrate';
   calibrateBtn.classList.remove('calibrating');
   haptic(20);
-});
-
-modeBadge.addEventListener('click', (e) => {
-  e.stopPropagation();
-  const nextMode = settings.tracking_mode === 'desk' ? 'trackpad' : 'desk';
-  activePointers.clear();
-  fusion.resetMotion();
-  pushSettings({ tracking_mode: nextMode });
-  haptic(10);
 });
 
 // ── Game Mode (Hide On-Screen Nav Bar + Wake Lock + Back Trap) ──
@@ -1760,10 +1748,7 @@ function applySettingsToUI() {
     invertY: !!settings.invert_y,
   });
 
-  modeBadge.textContent = settings.tracking_mode === 'desk'
-    ? 'Table mouse'
-    : 'Finger touch';
-  if (sensorLiveDebug) {
+  if (DEBUG && sensorLiveDebug) {
     sensorLiveDebug.classList.toggle('hidden', settings.tracking_mode !== 'desk');
     if (settings.tracking_mode === 'desk' && motionEventCount === 0) {
       sensorLiveDebug.textContent = 'Waiting for motion sensors...';

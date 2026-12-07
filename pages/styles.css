@@ -1280,19 +1280,6 @@ html, body {
   padding: 0 16px calc(16px + env(safe-area-inset-bottom));
 }
 
-.mode-badge {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: rgba(245, 245, 242, 0.65);
-  font-weight: 500;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
-  padding: 4px 12px;
-  cursor: pointer;
-  pointer-events: auto;
-}
-
 .connect-card {
   pointer-events: auto;
   width: 100%;
