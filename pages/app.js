@@ -993,7 +993,7 @@ mouseView.addEventListener('pointermove', (e) => {
     return;
   }
 
-  if (settings.tracking_mode === 'trackpad' && activePointers.size === 1) {
+  if ((settings.tracking_mode === 'trackpad' || motionEventCount === 0) && activePointers.size === 1) {
     const speed = Math.hypot(dx, dy);
     const accel = 1 + 0.07 * Math.min(speed, 14);
     sendMove(dx * settings.sensitivity * accel, dy * settings.sensitivity * accel);
@@ -1140,7 +1140,7 @@ function scheduleSensorHealthCheck() {
       const needsIosTap = typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function';
       sensorAlertText.textContent = needsIosTap
         ? 'Tap Allow Sensors so moving your phone on the table moves the cursor.'
-        : 'Browser blocked motion sensors (check Brave/Chrome Site Settings → Motion sensors), or switch to Trackpad.';
+        : 'No motion sensor signal (in Brave, allow Motion Sensors / turn off Block Fingerprinting), or use Trackpad.';
       allowSensorsBtn.classList.toggle('hidden', !needsIosTap);
       sensorAlert.classList.remove('hidden');
     }
@@ -1154,6 +1154,17 @@ function onDeviceMotion(e) {
   const rot = e.rotationRate;
   if ((!accGrav || accGrav.x == null) && (!linAcc || linAcc.x == null)) return;
 
+  const accObj = accGrav && accGrav.x != null ? { x: accGrav.x, y: accGrav.y, z: accGrav.z || 9.81 } : { x: 0, y: 0, z: 9.81 };
+  const linObj = linAcc && linAcc.x != null ? { x: linAcc.x, y: linAcc.y, z: linAcc.z || 0 } : null;
+
+  // Ignore spoofed all-zero readings (e.g. Brave fingerprinting protection)
+  const hasRealSignal =
+    Math.abs(accObj.x) > 0.001 ||
+    Math.abs(accObj.y) > 0.001 ||
+    (accGrav && accGrav.z != null && Math.abs(accGrav.z) > 0.001) ||
+    (linObj && (Math.abs(linObj.x) > 0.001 || Math.abs(linObj.y) > 0.001));
+  if (!hasRealSignal) return;
+
   motionEventCount++;
   if (motionEventCount === 1) {
     sensorAlert.classList.add('hidden');
@@ -1164,8 +1175,6 @@ function onDeviceMotion(e) {
   lastMotionTs = now;
 
   const rotZ = rot && rot.alpha != null ? (rot.alpha * Math.PI) / 180 : 0;
-  const accObj = accGrav && accGrav.x != null ? { x: accGrav.x, y: accGrav.y, z: accGrav.z || 9.81 } : { x: 0, y: 0, z: 9.81 };
-  const linObj = linAcc && linAcc.x != null ? { x: linAcc.x, y: linAcc.y, z: linAcc.z || 0 } : null;
 
   const res = fusion.process(dt, accObj, rotZ, linObj);
   if (res.active) {
