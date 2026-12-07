@@ -733,7 +733,10 @@ function connectToHost(host) {
 
   setStatus('linking', 'Linking', '--ms');
 
-  ws = new WebSocket(`${proto}//${targetHost}:${port}/ws`);
+  // The laptop only accepts a paired client on /ws, so carry the session
+  // token from the QR link (or the stored one) when we have it.
+  const wsQuery = sessionToken ? `?s=${encodeURIComponent(sessionToken)}` : '';
+  ws = new WebSocket(`${proto}//${targetHost}:${port}/ws${wsQuery}`);
   ws.binaryType = 'arraybuffer';
 
   ws.onopen = () => {
