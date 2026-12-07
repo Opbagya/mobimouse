@@ -50,7 +50,7 @@ No Rust or developer tools required—downloads the ready-to-run binary and sets
   ```sh
   curl -fsSL https://raw.githubusercontent.com/Opbagya/mobimouse/main/install.sh | sh
   ```
-  *(The first time it starts, macOS asks **“MobiMouse” would like to control this Mac** — click **Open System Settings** and switch **MobiMouse** on under Privacy & Security → Accessibility. This is only used to move the cursor; nothing is recorded.)*
+  *(The first time it starts, macOS asks **“MobiMouse” would like to control this Mac** — click **Open System Settings** and switch **MobiMouse** on under Privacy & Security → Accessibility. This is only used to move the cursor; nothing is recorded. After a later update macOS may ask once more — allow it again. The **Test cursor** button in the Connect window tells you instantly whether the laptop accepts movement.)*
 
 - **Windows (PowerShell):**
   ```powershell
