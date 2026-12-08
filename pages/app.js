@@ -33,14 +33,14 @@ const DEFAULT_SETTINGS = {
   sound_volume: 0.7,
   settings_hold_guard: true,
   haptics_enabled: true,
-  desk_sensitivity: 16500,
-  desk_threshold_acc: 0.12,
+  desk_sensitivity: 32000,
+  desk_threshold_acc: 0.14,
   desk_threshold_rot: 0.08,
   invert_x: false,
   invert_y: false,
   desktop_theme: 'light',
   phone_theme: 'dark',
-  fusion_v: 63,
+  fusion_v: 64,
 };
 
 let settings = { ...DEFAULT_SETTINGS };
@@ -50,7 +50,7 @@ try {
   if (saved) {
     const parsed = JSON.parse(saved);
     settings = { ...DEFAULT_SETTINGS, ...parsed };
-    if (!parsed.fusion_v || parsed.fusion_v < 63) {
+    if (!parsed.fusion_v || parsed.fusion_v < 64) {
       settings.desk_sensitivity = DEFAULT_SETTINGS.desk_sensitivity;
       settings.desk_threshold_acc = DEFAULT_SETTINGS.desk_threshold_acc;
       settings.desk_threshold_rot = DEFAULT_SETTINGS.desk_threshold_rot;

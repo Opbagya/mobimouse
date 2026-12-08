@@ -1,52 +1,153 @@
-// Desk-mouse calibration & motion fusion — rewritten from first principles.
+// Desk-mouse sensor fusion — calibrated directly against real phone motion captures.
 //
-// References:
-//  • Freescale/NXP AN3397 ("Implementing Positioning Algorithms Using Accelerometers"):
-//    zero-g offset calibration, mechanical discrimination window, trapezoidal integration,
-//    and movement-end check.
-//  • W3C Device Orientation & Motion spec (Z-X'-Y'' Tait-Bryan angles):
-//    uses the phone's built-in 9-axis/6-axis orientation (`deviceorientation` beta/gamma/alpha,
-//    the same fusion powering the phone's compass/level) to compute the exact live 3D gravity
-//    vector — NOT to move the cursor by tilting, but to subtract gravity cleanly even on a
-//    sloped desk, camera bump, or soft surface (bed/fabric) that tilts as you press it.
-//  • Casiez et al., CHI 2012 ("1€ Filter"): speed-adaptive velocity smoothing.
+// Key insights from real Android/iOS DeviceMotion captures:
+//  1. Primary signal is `e.acceleration` (OS gravity-free linear acceleration), aligned
+//     to W3C coordinates (+X right, +Y up/forward, +Z up; negated on iOS per WebKit's
+//     WebCoreMotionManager.mm). `deviceorientation` beta/gamma are NOT subtracted from
+//     acceleration because mobile browsers derive them from the accelerometer itself,
+//     causing tilt readings to swing opposite to real linear pushes.
+//  2. Mobile OS linear-acceleration filters produce a clean initial push pulse followed
+//     by an oversized opposite-sign braking/high-pass undershoot tail (often 1.2x-1.5x
+//     larger than the push). Tracking X and Y independently with a strict zero-crossing
+//     brake clamp + continuous opposing-tail absorption keeps every straight slide true
+//     to its direction with zero backward snap-back.
+//  3. Chrome quantizes `e.acceleration` to 0.1 m/s^2 steps, so resting readings are
+//     exact 0.0 with occasional ±0.1 ticks. Requiring 2 consecutive same-sign frames
+//     (>= 0.14 m/s^2) or a strong push (>= 0.60 m/s^2) gives 0.0 px drift at rest while
+//     starting real slides within 1 frame.
 
-class OneEuroFilter {
-  constructor(minCutoff = 3.4, beta = 9.0, derivateCutoff = 1.2) {
-    this.minCutoff = minCutoff;
-    this.beta = beta;
-    this.derivateCutoff = derivateCutoff;
-    this.xPrev = null;
-    this.dxPrev = 0;
-    this.lastRaw = null;
-  }
-
-  static alpha(cutoff, dt) {
-    const tau = 1 / (2 * Math.PI * cutoff);
-    return 1 / (1 + tau / dt);
+class AxisTracker {
+  constructor() {
+    this.reset();
   }
 
   reset() {
-    this.xPrev = null;
-    this.dxPrev = 0;
-    this.lastRaw = null;
+    this.v = 0;
+    this.prevA = 0;
+    this.moveSign = 0;
+    this.peakV = 0;
+    this.peakA = 0;
+    this.brakeDir = 0;
+    this.brakePeakA = 0;
+    this.brakeTime = 0;
+    this.zeroTime = 0;
+    this.streak = 0;
+    this.streakSign = 0;
+    this.smoothV = 0;
   }
 
-  filter(x, dt) {
-    if (!Number.isFinite(x)) return 0;
-    if (this.xPrev === null) {
-      this.xPrev = x;
-      this.lastRaw = x;
-      return x;
+  step(a, dt, startThr, quietFloor) {
+    // Post-brake undershoot absorber: while acceleration remains in the opposing
+    // braking direction (-brakeDir), absorb it as the tail of the stop/OS filter
+    // instead of letting it reverse the cursor backward.
+    // If an opposing push is significantly stronger than the move we just braked
+    // from (e.g. a real slide right after a tiny wiggle), break out immediately.
+    if (this.brakeTime > 0) {
+      this.brakeTime -= dt;
+      if (a * this.brakeDir < -quietFloor) {
+        if (Math.abs(a) > Math.max(0.65, this.brakePeakA * 1.35)) {
+          this.brakeTime = 0;
+          this.brakeDir = 0;
+          this.brakePeakA = 0;
+        } else {
+          this.zeroTime = 0;
+          return 0;
+        }
+      } else if (Math.abs(a) <= quietFloor) {
+        this.zeroTime += dt;
+        if (this.zeroTime >= 0.032) {
+          this.brakeTime = 0;
+          this.brakeDir = 0;
+          this.brakePeakA = 0;
+        }
+        return 0;
+      } else {
+        // Acceleration returned to the original push direction: exit brake immediately.
+        this.brakeTime = 0;
+        this.brakeDir = 0;
+        this.brakePeakA = 0;
+      }
     }
-    const rawDx = (x - this.lastRaw) / Math.max(dt, 1e-3);
-    this.lastRaw = x;
-    const aD = OneEuroFilter.alpha(this.derivateCutoff, dt);
-    this.dxPrev = aD * rawDx + (1 - aD) * this.dxPrev;
-    const cutoff = this.minCutoff + this.beta * Math.abs(this.dxPrev);
-    const a = OneEuroFilter.alpha(cutoff, dt);
-    this.xPrev = a * x + (1 - a) * this.xPrev;
-    return this.xPrev;
+
+    if (this.moveSign === 0) {
+      const absA = Math.abs(a);
+      const sgn = Math.sign(a);
+      if (absA >= Math.max(0.60, startThr * 3.5)) {
+        // Strong intentional push starts immediately on frame 1.
+        this.moveSign = sgn;
+        this.prevA = a * 0.85;
+        this.zeroTime = 0;
+        this.streak = 0;
+      } else if (absA >= startThr) {
+        // 2 consecutive same-sign frames (~16 ms) reject single-frame desk knocks
+        // while keeping gentle slides crisp and straight.
+        if (sgn === this.streakSign) this.streak++;
+        else {
+          this.streakSign = sgn;
+          this.streak = 1;
+        }
+        if (this.streak >= 2) {
+          this.moveSign = sgn;
+          this.prevA = a;
+          this.zeroTime = 0;
+          this.streak = 0;
+        } else {
+          return 0;
+        }
+      } else {
+        this.streak = 0;
+        return 0;
+      }
+    }
+
+    // Fast rest cutoff: quantized 0.0 (below quietFloor) for ~65 ms means stopped.
+    if (Math.abs(a) <= quietFloor) {
+      this.zeroTime += dt;
+      if (this.zeroTime >= 0.065) {
+        this.reset();
+        return 0;
+      }
+    } else {
+      this.zeroTime = 0;
+    }
+
+    // Trapezoidal velocity integration with light friction.
+    const dv = 0.5 * (this.prevA + a) * dt;
+    this.prevA = a;
+    const coasting = Math.abs(a) < startThr * 0.6;
+    const damp = Math.exp(-dt / (coasting ? 0.22 : 0.90));
+    const nextV = this.v * damp + dv;
+
+    // Track peak push acceleration along moveSign so brake-tail absorber knows
+    // the scale of the move it is braking from.
+    if (a * this.moveSign > 0 && Math.abs(a) > this.peakA) {
+      this.peakA = Math.abs(a);
+    }
+
+    // Zero-crossing brake clamp: the instant braking drives velocity to or past 0,
+    // lock cleanly to rest and absorb any trailing opposite-sign undershoot tail.
+    if (this.peakV > 0.008 && nextV * this.moveSign <= 0) {
+      this.brakeDir = this.moveSign;
+      this.brakePeakA = this.peakA;
+      this.brakeTime = 0.24;
+      this.v = 0;
+      this.prevA = 0;
+      this.moveSign = 0;
+      this.peakV = 0;
+      this.peakA = 0;
+      this.zeroTime = 0;
+      this.smoothV = 0;
+      return 0;
+    }
+
+    this.v = Math.max(-2.5, Math.min(2.5, nextV));
+    if (Math.abs(this.v) > this.peakV) this.peakV = Math.abs(this.v);
+
+    // Low-lag velocity smoothing (~22 ms time constant) removes quantization steps
+    // without making the cursor feel heavy.
+    const alpha = 1 - Math.exp(-dt / 0.022);
+    this.smoothV += (this.v - this.smoothV) * alpha;
+    return this.smoothV;
   }
 }
 
@@ -60,32 +161,9 @@ function defaultPlatformSign() {
   return 1;
 }
 
-// Conservative fusion between two linear-acceleration estimates (OS linear accel and
-// orientation-compensated raw accel). If one lags behind a surface tilt and leaks
-// gravity while the other stays quiet, pick the cleaner/smaller-bias component.
-function fuseAxis(a, b) {
-  if (a * b <= 0) {
-    // Disagreeing signs: one is likely a gravity-filter lag artifact.
-    return Math.abs(a) < Math.abs(b) ? a * 0.5 : b * 0.5;
-  }
-  const absA = Math.abs(a);
-  const absB = Math.abs(b);
-  if (absA > absB * 2.2) return b;
-  if (absB > absA * 2.2) return a;
-  return 0.5 * (a + b);
-}
-
-// Wrap angle delta into (-PI, PI]
-function wrapRad(a) {
-  let d = a;
-  while (d > Math.PI) d -= 2 * Math.PI;
-  while (d <= -Math.PI) d += 2 * Math.PI;
-  return d;
-}
-
 export class DeskSensorFusion {
   constructor(opts = {}) {
-    this.sensitivity = opts.sensitivity ?? 16500;
+    this.sensitivity = opts.sensitivity ?? 32000;
     this.invertX = opts.invertX ?? false;
     this.invertY = opts.invertY ?? false;
     this.onAutoCalibrated = opts.onAutoCalibrated || null;
@@ -93,44 +171,24 @@ export class DeskSensorFusion {
     this.accSign = opts.accSign ?? defaultPlatformSign();
     this.seenNonZeroLin = false;
     this.usingOsLinear = false;
-    this.usingOrientation = false;
 
-    // Live orientation from DeviceOrientationEvent (compass/level sensor fusion)
-    this.oriUp = null;        // unit Earth-up vector in device frame
-    this.oriAlpha = null;     // compass/yaw angle in radians
-    this.prevOriAlpha = null;
-    this.oriTs = 0;
-    this.oriVerified = false;
+    this.accThreshold = 0.14;
+    this.rotThreshold = 0.08;
+    this.quietFloor = 0.05;
+    this.spreadQuiet = 0.14;
 
-    // Per-axis calibrated offsets & noise thresholds (no cramped ±0.25 cap!)
-    this.gMag = 9.80665;
     this.gravityEst = null;
-    this.accOffset = { x: 0, y: 0, z: 0 };
     this.linBias = { x: 0, y: 0, z: 0 };
     this.gyroBias = { x: 0, y: 0, z: 0 };
 
-    this.accThresholdX = 0.12;
-    this.accThresholdY = 0.12;
-    this.accThreshold = 0.12;
-    this.spreadQuiet = 0.14;
-    this.rotThreshold = 0.08;
-    this.noise = 0.03;
+    this.axisX = new AxisTracker();
+    this.axisY = new AxisTracker();
 
-    // Motion integrator state
-    this.velocity = { x: 0, y: 0 };
-    this.prevAcc = { x: 0, y: 0 };
-    this.peakSpeed = 0;
-    this.movingLatch = false;
-    this.brakeHoldTime = 0;
-    this.brakeDir = { x: 0, y: 0 };
-
-    // Time-based sliding window (~90 ms) for offset-immune stillness detection
+    // Time-based sliding window (~90 ms) for fallback stillness & lift checks
     this.win = [];
     this.winDuration = 0.09;
 
-    this.quietTime = 0;
-    this.flatBiasTime = 0;
-    this.stopTime = 0;
+    this.calmTime = 0;
     this.flatSettleTime = 0;
     this.wasTilted = false;
     this.wakeSettleTime = 0;
@@ -139,7 +197,6 @@ export class DeskSensorFusion {
     this.hasAutoCalibratedOnce = false;
     this.autoCalibAcc = [];
     this.autoCalibLin = [];
-    this.autoCalibOri = [];
     this.autoCalibRot = [];
 
     this.calibrating = false;
@@ -149,15 +206,11 @@ export class DeskSensorFusion {
     this.calibElapsed = 0;
     this.calibAccSamples = [];
     this.calibLinSamples = [];
-    this.calibOriSamples = [];
     this.calibRotSamples = [];
 
     this.suppressUntil = 0;
     this.time = 0;
     this.lastSource = 'init';
-
-    this.filterX = new OneEuroFilter();
-    this.filterY = new OneEuroFilter();
   }
 
   configure(opts) {
@@ -167,37 +220,12 @@ export class DeskSensorFusion {
     if (opts.onAutoCalibrated !== undefined) this.onAutoCalibrated = opts.onAutoCalibrated;
   }
 
-  // Feed live 3D orientation (alpha, beta, gamma in degrees) from DeviceOrientationEvent.
-  // Used strictly to know Earth's vertical gravity vector and flat yaw rotation —
-  // never to move the cursor by tilting.
-  updateOrientation(alphaDeg, betaDeg, gammaDeg) {
-    if (betaDeg == null || gammaDeg == null) return;
-    const toRad = Math.PI / 180;
-    const b = betaDeg * toRad;
-    const g = gammaDeg * toRad;
-    const cb = Math.cos(b);
-    const sb = Math.sin(b);
-    const cg = Math.cos(g);
-    const sg = Math.sin(g);
+  // Kept as a no-op hook for backwards compatibility with callers.
+  updateOrientation() {}
 
-    // 3rd row of W3C Z-X'-Y'' rotation matrix = Earth-up unit vector in device frame
-    this.oriUp = {
-      x: -cb * sg,
-      y: sb,
-      z: cb * cg,
-    };
-    if (alphaDeg != null && Number.isFinite(alphaDeg)) {
-      this.oriAlpha = alphaDeg * toRad;
-    }
-    this.oriTs = this.time;
-  }
-
-  // Call when screen wakes up / app returns to foreground so Android's sensor
-  // startup transient never flings the cursor into a corner.
   onWake(settleSec = 0.35) {
     this.wakeSettleTime = Math.max(this.wakeSettleTime, settleSec);
     this.win.length = 0;
-    this.prevOriAlpha = this.oriAlpha;
     this.resetMotion();
   }
 
@@ -208,7 +236,6 @@ export class DeskSensorFusion {
       this.needsAutoCalib = true;
       this.autoCalibAcc.length = 0;
       this.autoCalibLin.length = 0;
-      this.autoCalibOri.length = 0;
       this.autoCalibRot.length = 0;
     }
   }
@@ -217,7 +244,7 @@ export class DeskSensorFusion {
     return { accThreshold: this.accThreshold, rotThreshold: this.rotThreshold };
   }
 
-  _applyCalibration(accSamples, linSamples, oriSamples, rotSamples) {
+  _applyCalibration(accSamples, linSamples, rotSamples) {
     const n = accSamples.length;
     if (n < 8) {
       this.lastCalibReason = 'no-data';
@@ -229,50 +256,24 @@ export class DeskSensorFusion {
     const meanAcc = { x: sx / n, y: sy / n, z: sz / n };
 
     const gMag = Math.hypot(meanAcc.x, meanAcc.y, meanAcc.z);
-    if (gMag > 4 && meanAcc.z / gMag < 0.82) {
+    if (gMag > 4 && meanAcc.z / gMag < 0.80) {
       this.lastCalibReason = 'tilted';
       return false;
     }
 
-    let varX = 0, varY = 0, varZ = 0;
+    let varAcc = 0;
     for (const g of accSamples) {
-      varX += (g.x - meanAcc.x) ** 2;
-      varY += (g.y - meanAcc.y) ** 2;
-      varZ += (g.z - meanAcc.z) ** 2;
+      varAcc += (g.x - meanAcc.x) ** 2 + (g.y - meanAcc.y) ** 2 + (g.z - meanAcc.z) ** 2;
     }
-    const stdAcc = Math.sqrt((varX + varY + varZ) / n);
+    const stdAcc = Math.sqrt(varAcc / n);
     if (stdAcc > 0.45) {
       this.lastCalibReason = 'moving';
       return false;
     }
 
     this.gravityEst = meanAcc;
-    if (gMag > 7.5 && gMag < 12.0) this.gMag = gMag;
 
-    // Verify orientation sensor agreement with resting gravity & learn MEMS factory offset.
-    if (oriSamples.length >= 8 && gMag > 4) {
-      let ox = 0, oy = 0, oz = 0;
-      for (const u of oriSamples) { ox += u.x; oy += u.y; oz += u.z; }
-      const on = oriSamples.length;
-      const uLen = Math.hypot(ox / on, oy / on, oz / on) || 1;
-      const meanOri = { x: (ox / on) / uLen, y: (oy / on) / uLen, z: (oz / on) / uLen };
-      const dot = (meanAcc.x * meanOri.x + meanAcc.y * meanOri.y + meanAcc.z * meanOri.z) / gMag;
-      if (dot > 0.97) {
-        this.oriVerified = true;
-        this.accOffset = {
-          x: meanAcc.x - meanOri.x * this.gMag,
-          y: meanAcc.y - meanOri.y * this.gMag,
-          z: meanAcc.z - meanOri.z * this.gMag,
-        };
-      } else {
-        this.oriVerified = false;
-      }
-    }
-
-    // Learn full resting linear-acceleration bias (wide ±2.5 m/s^2 bound so factory
-    // MEMS offsets on Android are 100% removed instead of leaking past ±0.25).
-    let stdX = Math.sqrt(varX / n);
-    let stdY = Math.sqrt(varY / n);
+    let stdLin = stdAcc;
     if (linSamples.length >= 8) {
       let lx = 0, ly = 0, lz = 0;
       for (const l of linSamples) { lx += l.x; ly += l.y; lz += l.z; }
@@ -284,13 +285,11 @@ export class DeskSensorFusion {
         y: clampBias(meanLin.y),
         z: clampBias(meanLin.z),
       };
-      let lvX = 0, lvY = 0;
+      let vLin = 0;
       for (const l of linSamples) {
-        lvX += (l.x - meanLin.x) ** 2;
-        lvY += (l.y - meanLin.y) ** 2;
+        vLin += (l.x - meanLin.x) ** 2 + (l.y - meanLin.y) ** 2;
       }
-      stdX = Math.sqrt(lvX / ln);
-      stdY = Math.sqrt(lvY / ln);
+      stdLin = Math.sqrt(vLin / ln);
     }
 
     if (rotSamples.length > 0) {
@@ -300,13 +299,10 @@ export class DeskSensorFusion {
       this.gyroBias = { x: rx / rn, y: ry / rn, z: rz / rn };
     }
 
-    const stdNoise = Math.hypot(stdX, stdY);
-    this.noise = Math.max(0.02, stdNoise);
-    this.accThresholdX = Math.max(0.095, Math.min(0.28, stdX * 3.2 + 0.055));
-    this.accThresholdY = Math.max(0.095, Math.min(0.28, stdY * 3.2 + 0.055));
-    this.accThreshold = Math.max(this.accThresholdX, this.accThresholdY);
-    this.spreadQuiet = Math.max(0.12, Math.min(0.36, stdAcc * 4.0 + 0.075));
-    this.rotThreshold = Math.max(0.05, Math.min(0.18, stdNoise * 0.9 + 0.05));
+    this.accThreshold = Math.max(0.13, Math.min(0.28, stdLin * 3.0 + 0.12));
+    this.quietFloor = Math.max(0.05, Math.min(0.12, stdLin * 1.5 + 0.04));
+    this.spreadQuiet = Math.max(0.12, Math.min(0.36, stdAcc * 4.0 + 0.08));
+    this.rotThreshold = Math.max(0.05, Math.min(0.18, stdLin * 0.9 + 0.05));
     this.lastCalibReason = '';
     return true;
   }
@@ -319,12 +315,10 @@ export class DeskSensorFusion {
     this.calibElapsed = 0;
     this.calibAccSamples = [];
     this.calibLinSamples = [];
-    this.calibOriSamples = [];
     this.calibRotSamples = [];
     this.needsAutoCalib = false;
     this.autoCalibAcc.length = 0;
     this.autoCalibLin.length = 0;
-    this.autoCalibOri.length = 0;
     this.autoCalibRot.length = 0;
     this.resetMotion();
 
@@ -334,12 +328,7 @@ export class DeskSensorFusion {
           return resolve({ ok: this.lastCalibOk, reason: this.lastCalibReason, ...this._thresholds() });
         }
         this.calibrating = false;
-        const ok = this._applyCalibration(
-          this.calibAccSamples,
-          this.calibLinSamples,
-          this.calibOriSamples,
-          this.calibRotSamples
-        );
+        const ok = this._applyCalibration(this.calibAccSamples, this.calibLinSamples, this.calibRotSamples);
         this.lastCalibOk = ok;
         if (ok) this.hasAutoCalibratedOnce = true;
         else this.needsAutoCalib = true;
@@ -349,17 +338,9 @@ export class DeskSensorFusion {
   }
 
   resetMotion() {
-    this.velocity = { x: 0, y: 0 };
-    this.prevAcc = { x: 0, y: 0 };
-    this.peakSpeed = 0;
-    this.movingLatch = false;
-    this.brakeHoldTime = 0;
-    this.brakeDir = { x: 0, y: 0 };
-    this.quietTime = 0;
-    this.flatBiasTime = 0;
-    this.stopTime = 0;
-    this.filterX.reset();
-    this.filterY.reset();
+    this.axisX.reset();
+    this.axisY.reset();
+    this.calmTime = 0;
   }
 
   _pushWindow(dt, ax, ay, az) {
@@ -401,11 +382,9 @@ export class DeskSensorFusion {
   }
 
   process(dt, accWithGravity, rotInput, linearAcc = null) {
-    // Pause/sleep gap: settle cleanly so Android sensor wake-up transient never
-    // flings the cursor into a corner.
     if (!(dt > 0) || dt > 0.12) {
       this.onWake(0.35);
-      return { dx: 0, dy: 0, active: false, dyn: 0, spread: 0 };
+      return { dx: 0, dy: 0, active: false, dyn: 0, spread: 0, source: 'wake' };
     }
     this.time += dt * 1000;
 
@@ -431,7 +410,7 @@ export class DeskSensorFusion {
       z: (hasRawGrav ? rawZ : 9.81) * sign,
     };
 
-    // Detect live OS 6-axis linear acceleration.
+    // Detect live OS linear acceleration (even if quantized to 0.0 at rest on Chrome).
     let osLin = null;
     if (linearAcc && linearAcc.x != null && linearAcc.y != null) {
       const lx = linearAcc.x * sign;
@@ -451,15 +430,10 @@ export class DeskSensorFusion {
     }
     this.usingOsLinear = osLin !== null;
 
-    // Orientation sensor is fresh if updated within the last 250 ms.
-    const oriFresh = this.oriUp !== null && (this.time - this.oriTs) < 250;
-    this.usingOrientation = oriFresh && this.oriVerified;
-
     if (this.calibrating) {
       if (this.calibElapsed >= 250) {
         this.calibAccSamples.push(acc);
         if (osLin) this.calibLinSamples.push(osLin);
-        if (oriFresh) this.calibOriSamples.push({ ...this.oriUp });
         this.calibRotSamples.push(rot);
       }
       this.calibElapsed += dt * 1000;
@@ -468,18 +442,16 @@ export class DeskSensorFusion {
         this.lastCalibOk = this._applyCalibration(
           this.calibAccSamples,
           this.calibLinSamples,
-          this.calibOriSamples,
           this.calibRotSamples
         );
         if (this.lastCalibOk) this.hasAutoCalibratedOnce = true;
         else this.needsAutoCalib = true;
       }
-      return { dx: 0, dy: 0, active: false, dyn: 0, spread: 0 };
+      return { dx: 0, dy: 0, active: false, dyn: 0, spread: 0, source: 'calib' };
     }
 
     const win = this._pushWindow(dt, acc.x, acc.y, acc.z);
 
-    // First sample or post-wake settle: re-anchor offsets cleanly without moving cursor.
     if (!this.gravityEst) {
       this.gravityEst = { ...acc };
       this.gyroBias = { ...rot };
@@ -487,15 +459,13 @@ export class DeskSensorFusion {
         const clampBias = (v) => Math.max(-2.5, Math.min(2.5, v));
         this.linBias = { x: clampBias(osLin.x), y: clampBias(osLin.y), z: clampBias(osLin.z) };
       }
-      this.prevOriAlpha = this.oriAlpha;
       this.needsAutoCalib = true;
-      return { dx: 0, dy: 0, active: false, dyn: 0, spread: win.spreadXY };
+      return { dx: 0, dy: 0, active: false, dyn: 0, spread: win.spreadXY, source: 'init' };
     }
 
     if (this.wakeSettleTime > 0) {
       this.wakeSettleTime -= dt;
       this.resetMotion();
-      this.prevOriAlpha = this.oriAlpha;
       if (win.len >= 4 && win.spreadXY < 0.35) {
         this.gravityEst = { x: win.meanX, y: win.meanY, z: win.meanZ };
         if (osLin) {
@@ -504,71 +474,43 @@ export class DeskSensorFusion {
           this.linBias.y = clampBias(osLin.y);
           this.linBias.z = clampBias(osLin.z);
         }
-        if (oriFresh) {
-          this.accOffset = {
-            x: win.meanX - this.oriUp.x * this.gMag,
-            y: win.meanY - this.oriUp.y * this.gMag,
-            z: win.meanZ - this.oriUp.z * this.gMag,
-          };
-        }
       }
-      return { dx: 0, dy: 0, active: false, dyn: 0, spread: win.spreadXY };
+      return { dx: 0, dy: 0, active: false, dyn: 0, spread: win.spreadXY, source: 'wake' };
     }
 
-    // Live 3D Earth-up unit vector for posture guard & vertical bounce projection.
-    let upVec;
-    if (this.usingOrientation) {
-      upVec = this.oriUp;
-    } else if (osLin) {
-      const gx = acc.x - osLin.x, gy = acc.y - osLin.y, gz = acc.z - osLin.z;
-      const gm = Math.hypot(gx, gy, gz) || 1;
-      upVec = { x: gx / gm, y: gy / gm, z: gz / gm };
-    } else {
-      const am = Math.hypot(acc.x, acc.y, acc.z) || 1;
-      upVec = { x: acc.x / am, y: acc.y / am, z: acc.z / am };
-    }
-
-    // Posture guard: pause when picked up / tilted in hand (> ~35 deg).
-    // Allows up to ~35 deg so sloped desks and soft beds still work smoothly.
-    if (upVec.z < 0.82) {
+    // Posture guard: pause automatically if the phone is lifted or held tilted (> ~36 deg).
+    const gVec = osLin
+      ? { x: acc.x - osLin.x, y: acc.y - osLin.y, z: acc.z - osLin.z }
+      : acc;
+    const gMag = Math.hypot(gVec.x, gVec.y, gVec.z) || 1;
+    if (gVec.z / gMag < 0.80) {
       this.wasTilted = true;
       this.flatSettleTime = 0;
-      this.prevOriAlpha = this.oriAlpha;
       this.resetMotion();
-      return { dx: 0, dy: 0, active: false, dyn: 0, spread: win.spreadXY };
+      return { dx: 0, dy: 0, active: false, dyn: 0, spread: win.spreadXY, source: 'tilt' };
     }
 
     if (this.wasTilted) {
       this.flatSettleTime += dt;
       this.resetMotion();
-      this.prevOriAlpha = this.oriAlpha;
-      if (this.flatSettleTime >= 0.16 && win.spreadXY < 0.35 && win.spreadZ < 0.5) {
+      if (this.flatSettleTime >= 0.18 && win.spreadXY < 0.35 && win.spreadZ < 0.5) {
         this.gravityEst = { x: win.meanX, y: win.meanY, z: win.meanZ };
         if (osLin) {
           const clampBias = (v) => Math.max(-2.5, Math.min(2.5, v));
           this.linBias = { x: clampBias(osLin.x), y: clampBias(osLin.y), z: clampBias(osLin.z) };
         }
-        if (oriFresh) {
-          this.accOffset = {
-            x: win.meanX - this.oriUp.x * this.gMag,
-            y: win.meanY - this.oriUp.y * this.gMag,
-            z: win.meanZ - this.oriUp.z * this.gMag,
-          };
-        }
         this.wasTilted = false;
         this.needsAutoCalib = true;
         this.autoCalibAcc.length = 0;
         this.autoCalibLin.length = 0;
-        this.autoCalibOri.length = 0;
         this.autoCalibRot.length = 0;
       }
-      return { dx: 0, dy: 0, active: false, dyn: 0, spread: win.spreadXY };
+      return { dx: 0, dy: 0, active: false, dyn: 0, spread: win.spreadXY, source: 'settle' };
     }
 
     if (this.time < this.suppressUntil) {
-      this.prevOriAlpha = this.oriAlpha;
       this.resetMotion();
-      return { dx: 0, dy: 0, active: false, dyn: 0, spread: win.spreadXY };
+      return { dx: 0, dy: 0, active: false, dyn: 0, spread: win.spreadXY, source: 'hold' };
     }
 
     const cleanRot = {
@@ -577,279 +519,96 @@ export class DeskSensorFusion {
       z: rot.z - this.gyroBias.z,
     };
     const rotXY = Math.hypot(cleanRot.x, cleanRot.y);
-    const rotZ = cleanRot.z;
-    const rotMag = Math.hypot(rotXY, rotZ);
+    const rotMag = Math.hypot(rotXY, cleanRot.z);
 
-    // Compute gravity-free 3D linear acceleration:
-    //  • linOs:  from OS linear acceleration minus calibrated resting bias.
-    //  • linOri: from raw acceleration minus compass/orientation 3D gravity minus factory offset.
-    //  • If both are available, fuse conservatively so a tilt-lag leak in either sensor
-    //    cannot pull the cursor toward a corner.
-    let lin3;
-    const linOs = osLin
-      ? {
-          x: osLin.x - this.linBias.x,
-          y: osLin.y - this.linBias.y,
-          z: osLin.z - this.linBias.z,
-        }
-      : null;
-
-    const linOri = this.usingOrientation
-      ? {
-          x: acc.x - this.oriUp.x * this.gMag - this.accOffset.x,
-          y: acc.y - this.oriUp.y * this.gMag - this.accOffset.y,
-          z: acc.z - this.oriUp.z * this.gMag - this.accOffset.z,
-        }
-      : null;
-
-    if (linOs && linOri) {
-      this.lastSource = 'ori+lin';
-      lin3 = {
-        x: fuseAxis(linOs.x, linOri.x),
-        y: fuseAxis(linOs.y, linOri.y),
-        z: 0.5 * (linOs.z + linOri.z),
-      };
-    } else if (linOri) {
-      this.lastSource = 'ori';
-      lin3 = linOri;
-    } else if (linOs) {
+    let lin;
+    if (osLin) {
       this.lastSource = 'lin';
-      lin3 = linOs;
+      lin = {
+        x: osLin.x - this.linBias.x,
+        y: osLin.y - this.linBias.y,
+        z: osLin.z - this.linBias.z,
+      };
     } else {
       this.lastSource = 'grav';
-      lin3 = {
+      lin = {
         x: acc.x - this.gravityEst.x,
         y: acc.y - this.gravityEst.y,
         z: acc.z - this.gravityEst.z,
       };
     }
-
-    // Project linear acceleration onto the horizontal Earth plane:
-    // Removes vertical bed/mattress bounce when pressing down on a sloped surface
-    // so vertical pressure never projects into horizontal X/Y corner drift.
-    const linVert = lin3.x * upVec.x + lin3.y * upVec.y + lin3.z * upVec.z;
-    const lin = {
-      x: lin3.x - linVert * upVec.x,
-      y: lin3.y - linVert * upVec.y,
-      z: linVert,
-    };
     const dyn = Math.hypot(lin.x, lin.y);
 
-    // Vertical lift / slam guard.
-    if (Math.abs(lin.z) > 2.3 || win.spreadZ > 2.5) {
-      this.suppressUntil = Math.max(this.suppressUntil, this.time + 130);
-      this.prevOriAlpha = this.oriAlpha;
+    // Lift-off / pick-up / hard table slam guard (Z spike or rapid tip).
+    if (Math.abs(lin.z) > 1.8 || win.spreadZ > 2.2 || rotXY > 0.90) {
+      this.suppressUntil = Math.max(this.suppressUntil, this.time + 160);
       this.resetMotion();
-      return { dx: 0, dy: 0, active: false, dyn, spread: win.spreadXY };
+      return { dx: 0, dy: 0, active: false, dyn, spread: win.spreadXY, source: 'lift' };
     }
 
-    // Strong edge-tip guard (only rejects real tipping, never normal sliding).
-    if (rotXY > 0.95) {
-      this.suppressUntil = Math.max(this.suppressUntil, this.time + 80);
-      this.prevOriAlpha = this.oriAlpha;
-      this.resetMotion();
-      return { dx: 0, dy: 0, active: false, dyn, spread: win.spreadXY };
-    }
+    // Offset-immune stillness tracking to silently update bias & gravity at rest.
+    const rawCalm = win.len >= 4 && win.spreadXY < this.spreadQuiet && rotMag < 0.16;
+    if (rawCalm) {
+      this.calmTime += dt;
+      if (this.calmTime > 0.18) {
+        this.axisX.reset();
+        this.axisY.reset();
 
-    const speedNow = Math.hypot(this.velocity.x, this.velocity.y);
+        const gErr = Math.hypot(win.meanX - this.gravityEst.x, win.meanY - this.gravityEst.y, win.meanZ - this.gravityEst.z);
+        const gRate = gErr > 0.20 ? 0.35 : Math.min(1, dt * 3.0);
+        this.gravityEst.x += (win.meanX - this.gravityEst.x) * gRate;
+        this.gravityEst.y += (win.meanY - this.gravityEst.y) * gRate;
+        this.gravityEst.z += (win.meanZ - this.gravityEst.z) * gRate;
 
-    // Offset-immune SHOE-style stillness detector (AN3397 movement-end check):
-    // Checks acceleration variation + gyro rate, completely immune to steady tilt.
-    const rawCalm = win.len >= 4 && win.spreadXY < this.spreadQuiet && rotXY < 0.15 && Math.abs(rotZ) < Math.max(0.10, this.rotThreshold * 1.4);
-    const linCalm = Math.abs(lin.x) < this.accThresholdX * 1.25 && Math.abs(lin.y) < this.accThresholdY * 1.25;
-    const hardStop = rawCalm && linCalm && speedNow < 0.04;
+        if (osLin) {
+          const bRate = Math.min(1, dt * 3.0);
+          const clampBias = (v) => Math.max(-2.5, Math.min(2.5, v));
+          this.linBias.x = clampBias(this.linBias.x + (osLin.x - this.linBias.x) * bRate);
+          this.linBias.y = clampBias(this.linBias.y + (osLin.y - this.linBias.y) * bRate);
+          this.linBias.z = clampBias(this.linBias.z + (osLin.z - this.linBias.z) * bRate);
+        }
 
-    this.stopTime = hardStop ? this.stopTime + dt : 0;
-    this.quietTime = (rawCalm && linCalm) ? this.quietTime + dt : 0;
-    this.flatBiasTime = rawCalm ? this.flatBiasTime + dt : 0;
+        const rRate = Math.min(1, dt * 2.0);
+        this.gyroBias.x += cleanRot.x * rRate;
+        this.gyroBias.y += cleanRot.y * rRate;
+        this.gyroBias.z += cleanRot.z * rRate;
 
-    // Zero-Velocity Update:
-    //  • 50 ms clean stop / 110 ms quiet → zero velocity & re-center resting offsets.
-    //  • 220 ms flat variation failsafe → catches any sudden surface slope or sensor
-    //    bias shift immediately so the cursor can never drift into a corner.
-    if (this.stopTime > 0.05 || this.quietTime > 0.11 || this.flatBiasTime > 0.22) {
-      this.velocity.x = 0;
-      this.velocity.y = 0;
-      this.prevAcc.x = 0;
-      this.prevAcc.y = 0;
-      this.peakSpeed = 0;
-      this.movingLatch = false;
-      this.brakeHoldTime = 0;
-      this.brakeDir.x = 0;
-      this.brakeDir.y = 0;
-      this.prevOriAlpha = this.oriAlpha;
-
-      const gErr = Math.hypot(win.meanX - this.gravityEst.x, win.meanY - this.gravityEst.y, win.meanZ - this.gravityEst.z);
-      const gRate = gErr > 0.20 ? 0.35 : Math.min(1, dt * 3.0);
-      this.gravityEst.x += (win.meanX - this.gravityEst.x) * gRate;
-      this.gravityEst.y += (win.meanY - this.gravityEst.y) * gRate;
-      this.gravityEst.z += (win.meanZ - this.gravityEst.z) * gRate;
-
-      if (osLin) {
-        const bErr = Math.hypot(osLin.x - this.linBias.x, osLin.y - this.linBias.y);
-        const bRate = bErr > 0.18 ? 0.35 : Math.min(1, dt * 3.0);
-        const clampBias = (v) => Math.max(-2.5, Math.min(2.5, v));
-        this.linBias.x = clampBias(this.linBias.x + (osLin.x - this.linBias.x) * bRate);
-        this.linBias.y = clampBias(this.linBias.y + (osLin.y - this.linBias.y) * bRate);
-        this.linBias.z = clampBias(this.linBias.z + (osLin.z - this.linBias.z) * bRate);
-      }
-
-      if (oriFresh) {
-        const meanMag = Math.hypot(win.meanX, win.meanY, win.meanZ);
-        if (meanMag > 7.5 && meanMag < 12.0) {
-          this.gMag += (meanMag - this.gMag) * Math.min(1, dt * 1.5);
-          const dot = (win.meanX * this.oriUp.x + win.meanY * this.oriUp.y + win.meanZ * this.oriUp.z) / meanMag;
-          if (dot > 0.97) {
-            this.oriVerified = true;
-            const targetOx = win.meanX - this.oriUp.x * this.gMag;
-            const targetOy = win.meanY - this.oriUp.y * this.gMag;
-            const targetOz = win.meanZ - this.oriUp.z * this.gMag;
-            const oRate = Math.min(1, dt * 3.0);
-            this.accOffset.x += (targetOx - this.accOffset.x) * oRate;
-            this.accOffset.y += (targetOy - this.accOffset.y) * oRate;
-            this.accOffset.z += (targetOz - this.accOffset.z) * oRate;
+        if (this.needsAutoCalib) {
+          this.autoCalibAcc.push(acc);
+          if (osLin) this.autoCalibLin.push(osLin);
+          this.autoCalibRot.push(rot);
+          if (this.autoCalibAcc.length >= 20) {
+            if (this._applyCalibration(this.autoCalibAcc, this.autoCalibLin, this.autoCalibRot)) {
+              this.hasAutoCalibratedOnce = true;
+              this.needsAutoCalib = false;
+              if (this.onAutoCalibrated) this.onAutoCalibrated(this._thresholds());
+            }
+            this.autoCalibAcc.length = 0;
+            this.autoCalibLin.length = 0;
+            this.autoCalibRot.length = 0;
           }
         }
+        return { dx: 0, dy: 0, active: false, dyn, spread: win.spreadXY, source: this.lastSource };
       }
-
-      const rRate = Math.min(1, dt * 2.0);
-      this.gyroBias.x += cleanRot.x * rRate;
-      this.gyroBias.y += cleanRot.y * rRate;
-      this.gyroBias.z += cleanRot.z * rRate;
-
-      if (this.needsAutoCalib && rotMag < 0.12) {
-        this.autoCalibAcc.push(acc);
-        if (osLin) this.autoCalibLin.push(osLin);
-        if (oriFresh) this.autoCalibOri.push({ ...this.oriUp });
-        this.autoCalibRot.push(rot);
-        if (this.autoCalibAcc.length >= 20) {
-          if (this._applyCalibration(this.autoCalibAcc, this.autoCalibLin, this.autoCalibOri, this.autoCalibRot)) {
-            this.hasAutoCalibratedOnce = true;
-            this.needsAutoCalib = false;
-            if (this.onAutoCalibrated) this.onAutoCalibrated(this._thresholds());
-          }
-          this.autoCalibAcc.length = 0;
-          this.autoCalibLin.length = 0;
-          this.autoCalibOri.length = 0;
-          this.autoCalibRot.length = 0;
-        }
-      }
-
-      this.filterX.reset();
-      this.filterY.reset();
-      return { dx: 0, dy: 0, active: false, dyn, spread: win.spreadXY };
-    }
-
-    // Directional post-brake hold: absorbs the tail of asymmetric stopping friction
-    // along the opposite of our previous travel direction so hard stops stay put
-    // instead of rebounding backward, while allowing immediate L-turns.
-    if (this.brakeHoldTime > 0) {
-      this.brakeHoldTime -= dt;
-      const oppose = lin.x * this.brakeDir.x + lin.y * this.brakeDir.y;
-      if (dyn < this.accThreshold * 1.15) {
-        this.brakeHoldTime = 0;
-        this.movingLatch = false;
-        this.prevOriAlpha = this.oriAlpha;
-        return { dx: 0, dy: 0, active: false, dyn, spread: win.spreadXY };
-      }
-      if (oppose < -this.accThreshold * 0.45) {
-        this.prevOriAlpha = this.oriAlpha;
-        return { dx: 0, dy: 0, active: false, dyn, spread: win.spreadXY };
-      }
-      this.brakeHoldTime = 0;
-    }
-
-    // Room-frame yaw compensation using compass/orientation heading delta when
-    // available (drift-free), falling back to gyroscope Z rate.
-    let yawDelta = rotZ * dt;
-    if (oriFresh && this.oriAlpha !== null && this.prevOriAlpha !== null) {
-      const dAlpha = wrapRad(this.oriAlpha - this.prevOriAlpha);
-      if (Math.abs(dAlpha) < 0.35) yawDelta = dAlpha;
-    }
-    this.prevOriAlpha = this.oriAlpha;
-
-    const angle = -yawDelta;
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
-    const rotVx = this.velocity.x * cos - this.velocity.y * sin;
-    const rotVy = this.velocity.x * sin + this.velocity.y * cos;
-
-    // AN3397 mechanical discrimination window + hysteresis:
-    //  • Idle: require clear motion above noise floor + changing window so resting
-    //    surfaces never creep.
-    //  • Moving: subtract only the tiny noise floor so braking reaches true zero.
-    let ax = 0, ay = 0;
-    if (this.movingLatch) {
-      const floor = Math.min(0.035, this.noise * 1.1);
-      if (dyn > floor) {
-        const scale = (dyn - floor) / dyn;
-        ax = lin.x * scale;
-        ay = lin.y * scale;
-      }
-    } else if (
-      (Math.abs(lin.x) > this.accThresholdX || Math.abs(lin.y) > this.accThresholdY) &&
-      rotXY < 0.45 &&
-      win.spreadXY > this.spreadQuiet * 0.55
-    ) {
-      this.movingLatch = true;
-      const soft = this.accThreshold * 0.50;
-      const scale = Math.max(0, (dyn - soft) / Math.max(dyn, 1e-6));
-      ax = lin.x * scale;
-      ay = lin.y * scale;
     } else {
-      return { dx: 0, dy: 0, active: false, dyn, spread: win.spreadXY };
+      this.calmTime = 0;
     }
 
-    // Trapezoidal velocity integration.
-    const dvx = 0.5 * (this.prevAcc.x + ax) * dt;
-    const dvy = 0.5 * (this.prevAcc.y + ay) * dt;
-    this.prevAcc.x = ax;
-    this.prevAcc.y = ay;
+    // Independent X & Y tracking with strict zero-crossing + brake-tail absorption.
+    const vx = this.axisX.step(lin.x, dt, this.accThreshold, this.quietFloor);
+    const vy = this.axisY.step(lin.y, dt, this.accThreshold, this.quietFloor);
 
-    // Damped velocity decay: preserves real slides while killing slow drift.
-    const coasting = dyn < this.accThreshold * 0.7;
-    const decay = Math.exp(-dt / (coasting ? 0.32 : 1.1));
-    const dampedVx = rotVx * decay;
-    const dampedVy = rotVy * decay;
-    let nextVx = dampedVx + dvx;
-    let nextVy = dampedVy + dvy;
-
-    // 2D zero-crossing anti-rebound: snaps cleanly to rest when braking reaches zero.
-    const vOldMag = Math.hypot(dampedVx, dampedVy);
-    if (this.peakSpeed > 0.045 && vOldMag > 0.001 && dampedVx * nextVx + dampedVy * nextVy <= 0) {
-      this.brakeDir.x = dampedVx / vOldMag;
-      this.brakeDir.y = dampedVy / vOldMag;
-      this.velocity.x = 0;
-      this.velocity.y = 0;
-      this.prevAcc.x = 0;
-      this.prevAcc.y = 0;
-      this.peakSpeed = 0;
-      this.movingLatch = false;
-      this.brakeHoldTime = 0.095;
-      this.filterX.reset();
-      this.filterY.reset();
-      return { dx: 0, dy: 0, active: false, dyn, spread: win.spreadXY };
+    const speed = Math.hypot(vx, vy);
+    if (speed < 1e-4) {
+      return { dx: 0, dy: 0, active: false, dyn, spread: win.spreadXY, source: this.lastSource };
     }
 
-    const speed = Math.hypot(nextVx, nextVy);
-    if (speed > 2.6) {
-      nextVx *= 2.6 / speed;
-      nextVy *= 2.6 / speed;
-    }
-    this.velocity.x = nextVx;
-    this.velocity.y = nextVy;
-    if (speed > this.peakSpeed) this.peakSpeed = speed;
+    // Calibrated speed curve: steady control on small nudges, brisk reach on slides.
+    const gain = 1.0 + 1.35 * Math.min(1, speed / 0.14);
+    let dx = vx * dt * this.sensitivity * gain * (this.invertX ? -1 : 1);
+    let dy = -vy * dt * this.sensitivity * gain * (this.invertY ? -1 : 1);
 
-    // Smooth, responsive 1€ velocity filter + gentle pointer acceleration curve.
-    const sx = this.filterX.filter(this.velocity.x, dt);
-    const sy = this.filterY.filter(this.velocity.y, dt);
-    const sMag = Math.hypot(sx, sy);
-    const gain = 0.85 + 0.75 * Math.min(1, sMag / 0.60);
-
-    let dx = sx * dt * this.sensitivity * gain * (this.invertX ? -1 : 1);
-    let dy = -sy * dt * this.sensitivity * gain * (this.invertY ? -1 : 1);
-
-    const maxFramePx = Math.max(55, Math.min(240, 4.4 * dt * 1000));
+    const maxFramePx = Math.max(60, Math.min(260, 4.8 * dt * 1000));
     dx = Math.max(-maxFramePx, Math.min(maxFramePx, dx));
     dy = Math.max(-maxFramePx, Math.min(maxFramePx, dy));
 
