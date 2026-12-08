@@ -50,6 +50,7 @@ export class DeskSensorFusion {
     this.justBrakedFrames = 0;
     this.revHold = 0;
     this.tiltLockFrames = 0;
+    this.liftCalmFrames = 0;
     this.suppressUntilTs = 0;
 
     // Silent background auto-calibration buffer (runs on startup + after lift/palm recovery)
@@ -227,15 +228,32 @@ export class DeskSensorFusion {
       return { dx: 0, dy: 0, active: false, dyn: 0 };
     }
 
-    // Lift-off guard: schedule automatic re-calibration as soon as phone sets back down flat
+    // Lift-off guard: self-heals cleanly if phone starts tilted or moves to a new flat height
     if (Math.abs(azG - this.gravityCurrent.z) > 1.35 || win.spreadZ > 1.6) {
+      const cleanRotX = rotObj.x - this.gyroBias.x;
+      const cleanRotY = rotObj.y - this.gyroBias.y;
+      if (
+        win.len >= 5 &&
+        win.spreadZ < 0.25 &&
+        win.spreadXY < 0.14 &&
+        Math.hypot(cleanRotX, cleanRotY) < 0.16
+      ) {
+        this.liftCalmFrames++;
+        if (this.liftCalmFrames >= 8) {
+          this.gravityCurrent = { x: win.meanX, y: win.meanY, z: win.meanZ };
+          this.liftCalmFrames = 0;
+          this.tiltLockFrames = 0;
+          this.needsAutoCalib = true;
+          this.autoCalibGrav.length = 0;
+          this.autoCalibRot.length = 0;
+        }
+      } else {
+        this.liftCalmFrames = 0;
+      }
       this.resetMotion();
-      this.tiltLockFrames = 6;
-      this.needsAutoCalib = true;
-      this.autoCalibGrav.length = 0;
-      this.autoCalibRot.length = 0;
       return { dx: 0, dy: 0, active: false, dyn: 0 };
     }
+    this.liftCalmFrames = 0;
 
     const cleanRotX = rotObj.x - this.gyroBias.x;
     const cleanRotY = rotObj.y - this.gyroBias.y;

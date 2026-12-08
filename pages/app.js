@@ -24,7 +24,7 @@ const DEFAULT_SETTINGS = {
   tracking_mode: 'desk',
   sensitivity: 1.4,
   scroll_speed: 1.0,
-  natural_scroll: false,
+  natural_scroll: true,
   button_height_pct: 42,
   button_offset_px: 0,
   scroll_width_pct: 18,
@@ -40,7 +40,7 @@ const DEFAULT_SETTINGS = {
   invert_y: false,
   desktop_theme: 'light',
   phone_theme: 'dark',
-  fusion_v: 48,
+  fusion_v: 52,
 };
 
 let settings = { ...DEFAULT_SETTINGS };
@@ -50,11 +50,12 @@ try {
   if (saved) {
     const parsed = JSON.parse(saved);
     settings = { ...DEFAULT_SETTINGS, ...parsed };
-    if (!parsed.fusion_v || parsed.fusion_v < 48) {
+    if (!parsed.fusion_v || parsed.fusion_v < 52) {
       settings.desk_sensitivity = DEFAULT_SETTINGS.desk_sensitivity;
       settings.desk_threshold_acc = DEFAULT_SETTINGS.desk_threshold_acc;
       settings.desk_threshold_rot = DEFAULT_SETTINGS.desk_threshold_rot;
       settings.button_offset_px = DEFAULT_SETTINGS.button_offset_px;
+      settings.natural_scroll = true;
       settings.fusion_v = DEFAULT_SETTINGS.fusion_v;
       localStorage.setItem('smartmouse_settings', JSON.stringify(settings));
     }
@@ -62,8 +63,6 @@ try {
 } catch {}
 
 // ── DOM ──
-const wallpaperLayer = document.getElementById('wallpaperLayer');
-const wallpaperDim = document.getElementById('wallpaperDim');
 const hubView = document.getElementById('hubView');
 const mouseView = document.getElementById('mouseView');
 const settingsSheet = document.getElementById('settingsSheet');
@@ -140,10 +139,6 @@ const desktopThemeGroup = document.getElementById('desktopThemeGroup');
 const phoneThemeGroup = document.getElementById('phoneThemeGroup');
 const desktopThemeButtons = document.querySelectorAll('#desktopThemeSeg .seg-btn');
 const phoneThemeButtons = document.querySelectorAll('#phoneThemeSeg .seg-btn');
-const wpUpload = document.getElementById('wpUpload');
-const wpClearBtn = document.getElementById('wpClearBtn');
-const sWpDim = document.getElementById('sWpDim');
-const vWpDim = document.getElementById('vWpDim');
 const modeButtons = document.querySelectorAll('#modeSegmented .seg-btn');
 const sSensitivity = document.getElementById('sSensitivity');
 const vSensitivity = document.getElementById('vSensitivity');
@@ -185,8 +180,6 @@ function showMouseView() {
   cameFromMouse = false;
   document.documentElement.dataset.view = 'mouse';
   document.documentElement.dataset.phoneTheme = settings.phone_theme === 'light' ? 'light' : 'dark';
-  wallpaperLayer.classList.remove('hidden');
-  wallpaperDim.classList.remove('hidden');
   hubBackBtn.classList.add('hidden');
   hubView.classList.add('hidden');
   mouseView.classList.remove('hidden');
@@ -197,8 +190,6 @@ function showMouseView() {
 function showHubView(fromMouse = false) {
   cameFromMouse = fromMouse;
   document.documentElement.dataset.view = 'hub';
-  wallpaperLayer.classList.add('hidden');
-  wallpaperDim.classList.add('hidden');
   hubBackBtn.classList.toggle('hidden', !fromMouse);
   mouseView.classList.add('hidden');
   hubView.classList.remove('hidden');
@@ -553,83 +544,6 @@ copyCmdBtn.addEventListener('click', () => {
   });
 });
 
-// ── Wallpaper & Theme Customization ──
-function applyWallpaper() {
-  const savedWp = localStorage.getItem('smartmouse_wallpaper') || '';
-  const defaultSolid = settings.phone_theme === 'light' ? 'solid:#F7F7F4' : 'solid:#14161A';
-  const isNeutralDefault =
-    !savedWp ||
-    savedWp === 'solid:#111315' ||
-    savedWp === 'solid:#14161A' ||
-    savedWp === 'solid:#F4F4F0' ||
-    savedWp === 'solid:#F7F7F4';
-  const wp = isNeutralDefault ? defaultSolid : savedWp;
-  const dim = localStorage.getItem('smartmouse_wp_dim') ?? '0.45';
-  wallpaperDim.style.setProperty('--wp-dim', dim);
-  sWpDim.value = dim;
-  vWpDim.textContent = `${Math.round(parseFloat(dim) * 100)}%`;
-
-  document.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('active', s.dataset.wp === wp));
-
-  if (wp.startsWith('solid:')) {
-    wallpaperLayer.style.backgroundImage = 'none';
-    wallpaperLayer.style.backgroundColor = wp.slice(6);
-    wallpaperDim.style.opacity = '0';
-    wpClearBtn.classList.add('hidden');
-  } else if (wp.startsWith('data:image/')) {
-    wallpaperLayer.style.backgroundImage = `url("${wp}")`;
-    wallpaperDim.style.opacity = '1';
-    wpClearBtn.classList.remove('hidden');
-  }
-}
-
-document.querySelectorAll('.swatch').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    localStorage.setItem('smartmouse_wallpaper', btn.dataset.wp);
-    applyWallpaper();
-  });
-});
-
-sWpDim.addEventListener('input', () => {
-  localStorage.setItem('smartmouse_wp_dim', sWpDim.value);
-  applyWallpaper();
-});
-
-wpClearBtn.addEventListener('click', () => {
-  localStorage.setItem('smartmouse_wallpaper', 'solid:#111315');
-  applyWallpaper();
-});
-
-wpUpload.addEventListener('change', (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    const img = new Image();
-    img.onload = () => {
-      const maxDim = 1280;
-      let w = img.width;
-      let h = img.height;
-      if (w > maxDim || h > maxDim) {
-        const scale = maxDim / Math.max(w, h);
-        w = Math.round(w * scale);
-        h = Math.round(h * scale);
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-      localStorage.setItem('smartmouse_wallpaper', dataUrl);
-      applyWallpaper();
-    };
-    img.src = reader.result;
-  };
-  reader.readAsDataURL(file);
-});
-
-applyWallpaper();
-
 // ── Transport: WebRTC DataChannel over Wi-Fi (signaling via Worker) ──
 let ws = null;              // direct LAN WebSocket fallback (manual mode only)
 let rtcPc = null;
@@ -789,7 +703,16 @@ function handleIncomingText(txt) {
         disconnectBtn.classList.remove('hidden');
         setStatus('live', 'Live', '--ms');
       }
-      settings = { ...settings, ...msg.settings };
+      // Preserve phone-calibrated fusion & layout defaults when connecting to desktop
+      const preserved = {
+        desk_sensitivity: settings.desk_sensitivity,
+        desk_threshold_acc: settings.desk_threshold_acc,
+        desk_threshold_rot: settings.desk_threshold_rot,
+        button_offset_px: settings.button_offset_px,
+        natural_scroll: settings.natural_scroll,
+        fusion_v: settings.fusion_v,
+      };
+      settings = { ...settings, ...msg.settings, ...preserved };
       applySettingsToUI();
     } else if (msg.type === 'volume_state' && typeof msg.volume === 'number') {
       if (volPtrId === null) {
@@ -1718,37 +1641,30 @@ function onDeviceMotion(e) {
   }
 }
 
-async function enableDeskSensors() {
-  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-    try {
-      const perm = await DeviceMotionEvent.requestPermission();
-      if (perm !== 'granted') {
-        scheduleSensorHealthCheck();
-        return;
-      }
-    } catch {
-      scheduleSensorHealthCheck();
-      return;
-    }
-  }
+async function enableDeskSensors(fromGesture = false) {
   if (!motionListenerActive) {
     window.addEventListener('devicemotion', onDeviceMotion);
     motionListenerActive = true;
+  }
+  if (fromGesture && typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+    try {
+      await DeviceMotionEvent.requestPermission();
+    } catch {}
   }
   scheduleSensorHealthCheck();
 }
 
 if (settings.tracking_mode === 'desk') {
-  enableDeskSensors();
+  enableDeskSensors(false);
 }
-// Capture-phase listener ensures iOS requestPermission runs even when tapping L/R buttons
+// Capture-phase listener ensures iOS requestPermission runs inside a trusted user gesture
 window.addEventListener('pointerdown', () => {
   if (settings.tracking_mode === 'desk' && motionEventCount === 0) {
-    enableDeskSensors();
+    enableDeskSensors(true);
   }
 }, { capture: true, passive: true });
 
-allowSensorsBtn.addEventListener('click', () => enableDeskSensors());
+allowSensorsBtn.addEventListener('click', () => enableDeskSensors(true));
 switchTrackpadBtn.addEventListener('click', () => {
   sensorAlert.classList.add('hidden');
   pushSettings({ tracking_mode: 'trackpad' });
@@ -1993,7 +1909,6 @@ function applySettingsToUI() {
   phoneThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.ptheme === (settings.phone_theme === 'light' ? 'light' : 'dark')));
   syncSettingsAppearance();
   updateThemeColorMeta();
-  applyWallpaper();
 
   document.documentElement.style.setProperty('--btn-height', `${settings.button_height_pct}dvh`);
   document.documentElement.style.setProperty('--btn-offset', `${settings.button_offset_px}px`);
@@ -2102,11 +2017,11 @@ if (resetDefaultsBtn) {
     sound.playClick(true);
     haptic(16);
     resetDefaultsBtn.textContent = 'Defaults restored';
-    if (resetDefaultsNote) resetDefaultsNote.textContent = 'All configuration and appearance settings are back to defaults.';
+    if (resetDefaultsNote) resetDefaultsNote.textContent = 'All configuration and theme settings are back to defaults.';
     clearTimeout(resetMsgTimer);
     resetMsgTimer = setTimeout(() => {
       resetDefaultsBtn.textContent = 'Reset to defaults';
-      if (resetDefaultsNote) resetDefaultsNote.textContent = 'Restores speed, scroll, layout, theme, and wallpaper back to defaults.';
+      if (resetDefaultsNote) resetDefaultsNote.textContent = 'Restores speed, scroll, layout, and theme back to defaults.';
     }, 2200);
   });
 }

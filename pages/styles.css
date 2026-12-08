@@ -87,26 +87,6 @@ button, [role="button"], .mouse-btn, .scroll-wheel, .corner-btn {
   display: none !important;
 }
 
-/* Custom Wallpaper Layer (only shown in Phone Mouse View) */
-.wallpaper-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  background-color: #14161A;
-  background-size: cover;
-  background-position: center;
-  pointer-events: none;
-  transition: background-color 0.24s var(--ease-out);
-}
-
-.wallpaper-dim {
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  background: rgba(12, 14, 16, var(--wp-dim, 0.45));
-  pointer-events: none;
-}
-
 /* ── Desktop & Setup Hub View (Light Mode Default) ── */
 .hub-view {
   position: relative;
@@ -1879,26 +1859,6 @@ input[type="range"]::-webkit-slider-thumb {
 .divider {
   height: 1px;
   background: var(--border);
-}
-
-.swatch-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.swatch {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  border: 2px solid var(--border-strong);
-  cursor: pointer;
-  padding: 0;
-}
-
-.swatch.active {
-  border-color: var(--accent);
 }
 
 .connect-row {
