@@ -459,11 +459,19 @@ async fn serve_icon() -> Response {
     asset(ICON_SVG, "image/svg+xml")
 }
 
-async fn api_info(State(state): State<AppState>) -> Json<ServerInfo> {
-    let ip_str = state
-        .lan_ip
+fn current_lan_ip(state: &AppState) -> String {
+    // Re-read the interface instead of using the address captured at launch:
+    // laptops move between Wi-Fi networks, and a stale IP in the QR/info makes
+    // the phone look in the wrong place.
+    local_ip_address::local_ip()
+        .ok()
+        .or(state.lan_ip)
         .map(|ip| ip.to_string())
-        .unwrap_or_else(|| "127.0.0.1".to_string());
+        .unwrap_or_else(|| "127.0.0.1".to_string())
+}
+
+async fn api_info(State(state): State<AppState>) -> Json<ServerInfo> {
+    let ip_str = current_lan_ip(&state);
     Json(ServerInfo {
         lan_ip: ip_str.clone(),
         http_port: HTTP_PORT,
@@ -560,10 +568,7 @@ async fn api_qr(State(state): State<AppState>, Query(q): Query<QrQuery>) -> Resp
     if !token_ok(&state, q.s.as_deref()) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let ip_str = state
-        .lan_ip
-        .map(|ip| ip.to_string())
-        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let ip_str = current_lan_ip(&state);
     let url = format!("https://mobimouse.pages.dev/?s={}&host={ip_str}&mode=mouse", state.session_id);
 
     let code = QrCode::new(url.as_bytes()).unwrap();
@@ -812,6 +817,12 @@ pub(crate) fn handle_peer_text(txt: &str, state: &AppState, peer: &mut PeerState
         "ping" => {
             let t = val.get("t").cloned().unwrap_or(serde_json::json!(0));
             replies.push(serde_json::json!({ "type": "pong", "t": t }).to_string());
+        }
+        // Latency probe for the relayed fallback. The Worker answers (and eats)
+        // anything containing "ping", so relayed probes use this type instead.
+        "rp" => {
+            let t = val.get("t").cloned().unwrap_or(serde_json::json!(0));
+            replies.push(serde_json::json!({ "type": "rpong", "t": t }).to_string());
         }
         "get_volume" => {
             if peer.authed {

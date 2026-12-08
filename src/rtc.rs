@@ -135,6 +135,11 @@ async fn run_session(
         state: state.clone(),
         counted: phone_counted.clone(),
     };
+    // When a direct peer-to-peer path cannot be established (different Wi-Fi
+    // subnets, router client isolation, strict carrier NAT), the phone falls
+    // back to sending input over this signaling socket. The Worker forwards
+    // it here; nothing is stored. `relay_peer` keeps its own passcode state.
+    let mut relay_peer = PeerState::default();
     let mut last_msg = std::time::Instant::now();
 
     let mut heartbeat = tokio::time::interval(Duration::from_secs(20));
@@ -180,62 +185,114 @@ async fn run_session(
                     close_active(&active, state, &phone_counted).await;
                     return Ok(());
                 };
-                let WsMessage::Text(txt) = msg else { continue };
-                let Ok(val) = serde_json::from_str::<Value>(&txt) else { continue };
-                match val.get("type").and_then(Value::as_str).unwrap_or("") {
-                    "room" => {
-                        if val.get("peer").map(Value::is_null).unwrap_or(true) {
-                            eprintln!("[signal] waiting for phone scan");
-                        } else {
-                            eprintln!("[signal] phone already in room");
-                        }
-                    }
-                    "peer-left" => {
-                        eprintln!("[signal] phone left");
-                        close_active(&active, state, &phone_counted).await;
-                    }
-                    "bye" => {
-                        eprintln!("[signal] phone disconnected");
-                        close_active(&active, state, &phone_counted).await;
-                    }
-                    "offer" => {
-                        if let Some(sdp) = val.get("sdp").and_then(Value::as_str) {
-                            close_active(&active, state, &phone_counted).await;
-                            pending_remote.lock().await.clear();
-                            match accept_offer(
-                                sdp,
-                                state.clone(),
-                                &sink,
-                                &active,
-                                &pending_remote,
-                                &phone_counted,
-                            ).await {
-                                Ok(()) => eprintln!("[signal] answer sent"),
-                                Err(e) => eprintln!("[signal] offer failed: {e}"),
-                            }
-                        }
-                    }
-                    "candidate" => {
-                        let c = val.get("candidate").cloned().unwrap_or(Value::Null);
-                        let init = RTCIceCandidateInit {
-                            candidate: c.get("candidate").and_then(Value::as_str).unwrap_or("").to_string(),
-                            sdp_mid: c.get("sdpMid").and_then(Value::as_str).map(str::to_string),
-                            sdp_mline_index: c.get("sdpMLineIndex").and_then(Value::as_u64).map(|n| n as u16),
-                            username_fragment: c.get("usernameFragment").and_then(Value::as_str).map(str::to_string),
-                        };
-                        if !init.candidate.is_empty() {
-                            let pc = { active.lock().await.clone() };
-                            if let Some(pc) = pc {
-                                if pc.remote_description().await.is_none() {
-                                    pending_remote.lock().await.push(init);
-                                } else if let Err(e) = pc.add_ice_candidate(init).await {
-                                    eprintln!("[signal] candidate rejected: {e}");
+                let msg = match msg {
+                    WsMessage::Text(txt) => {
+                        let Ok(val) = serde_json::from_str::<Value>(&txt) else { continue };
+                        let kind = val.get("type").and_then(Value::as_str).unwrap_or("");
+                        match kind {
+                            "room" => {
+                                if val.get("peer").map(Value::is_null).unwrap_or(true) {
+                                    eprintln!("[signal] waiting for phone scan");
+                                } else {
+                                    eprintln!("[signal] phone already in room");
                                 }
+                                continue;
                             }
+                            "peer-left" => {
+                                eprintln!("[signal] phone left");
+                                relay_peer = PeerState::default();
+                                close_active(&active, state, &phone_counted).await;
+                                continue;
+                            }
+                            "bye" => {
+                                eprintln!("[signal] phone disconnected");
+                                relay_peer = PeerState::default();
+                                close_active(&active, state, &phone_counted).await;
+                                continue;
+                            }
+                            "offer" => {
+                                if let Some(sdp) = val.get("sdp").and_then(Value::as_str) {
+                                    close_active(&active, state, &phone_counted).await;
+                                    pending_remote.lock().await.clear();
+                                    match accept_offer(
+                                        sdp,
+                                        state.clone(),
+                                        &sink,
+                                        &active,
+                                        &pending_remote,
+                                        &phone_counted,
+                                    ).await {
+                                        Ok(()) => eprintln!("[signal] answer sent"),
+                                        Err(e) => eprintln!("[signal] offer failed: {e}"),
+                                    }
+                                }
+                                continue;
+                            }
+                            "candidate" => {
+                                let c = val.get("candidate").cloned().unwrap_or(Value::Null);
+                                let init = RTCIceCandidateInit {
+                                    candidate: c.get("candidate").and_then(Value::as_str).unwrap_or("").to_string(),
+                                    sdp_mid: c.get("sdpMid").and_then(Value::as_str).map(str::to_string),
+                                    sdp_mline_index: c.get("sdpMLineIndex").and_then(Value::as_u64).map(|n| n as u16),
+                                    username_fragment: c.get("usernameFragment").and_then(Value::as_str).map(str::to_string),
+                                };
+                                if !init.candidate.is_empty() {
+                                    let pc = { active.lock().await.clone() };
+                                    if let Some(pc) = pc {
+                                        if pc.remote_description().await.is_none() {
+                                            pending_remote.lock().await.push(init);
+                                        } else if let Err(e) = pc.add_ice_candidate(init).await {
+                                            eprintln!("[signal] candidate rejected: {e}");
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            // fall through to the data-plane handler below
+                            _ => WsMessage::Text(txt),
+                        }
+                    }
+                    other => other,
+                };
+
+                match msg {
+                    WsMessage::Text(txt) => {
+                        // A phone that could not open a DataChannel sends its
+                        // control messages (passcode, settings, pings) here.
+                        // Always re-challenge on hello: a reconnecting phone
+                        // must not inherit an earlier relayed auth.
+                        let is_hello = serde_json::from_str::<Value>(&txt)
+                            .ok()
+                            .and_then(|v| v.get("type").and_then(Value::as_str).map(|t| t == "hello"))
+                            .unwrap_or(false);
+                        if is_hello {
+                            relay_peer = PeerState::default();
+                            send_json(
+                                &sink,
+                                serde_json::json!({ "type": "auth_required", "pin_length": 4 }),
+                            )
+                            .await;
+                        }
+                        let outcome = handle_peer_text(&txt, state, &mut relay_peer);
+                        if relay_peer.is_phone {
+                            phone_counted.store(true, Ordering::SeqCst);
+                        }
+                        for reply in outcome.replies {
+                            send_json(&sink, serde_json::from_str(&reply).unwrap_or(Value::Null)).await;
+                        }
+                        if outcome.disconnect {
+                            close_active(&active, state, &phone_counted).await;
+                            return Ok(());
+                        }
+                    }
+                    WsMessage::Binary(bin) => {
+                        if relay_peer.authed {
+                            handle_binary(&bin, &state.mouse_tx);
                         }
                     }
                     _ => {}
                 }
+
             }
         }
     }

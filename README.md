@@ -37,7 +37,7 @@ With **MobiMouse**, your phone is already in your pocket. Put both devices on th
 - **Palm Rejection & Game Mode**: Ignores accidental palm touches at the bottom of your screen, hides Android's navigation bar in fullscreen, and keeps your screen awake.
 - **Tactile Volume Wheel & Micro-Switch Audio**: Hold-guarded corner **Volume** wheel to control your laptop's volume with mechanical detent clicks, plus synthesized click & scroll sounds (with Mute).
 - **Custom Wallpaper**: Set a matte color or upload any photo from your phone as your mouse background.
-- **100% Private & Local**: Runs over your local Wi-Fi or hotspot with a fast Rust receiver. Zero data is ever collected.
+- **100% Private & Local**: Runs over your local Wi-Fi or hotspot with a fast Rust receiver. Zero data is ever collected. If a network blocks direct device-to-device traffic, MobiMouse can use an encrypted relay (nothing is stored).
 
 ---
 

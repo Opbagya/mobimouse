@@ -94,7 +94,10 @@ button, [role="button"], .mouse-btn, .scroll-wheel, .corner-btn {
   width: 100%;
   max-width: 980px;
   margin: 0 auto;
-  padding: max(20px, env(safe-area-inset-top)) 24px max(64px, env(safe-area-inset-bottom));
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: max(20px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
   overflow-x: clip;
   touch-action: pan-y;
 }
@@ -668,6 +671,7 @@ button, [role="button"], .mouse-btn, .scroll-wheel, .corner-btn {
 .install-section {
   padding-top: 40px;
   border-top: 1px solid var(--border);
+  margin-bottom: 48px;
 }
 
 .hub-grid {
@@ -828,7 +832,7 @@ button, [role="button"], .mouse-btn, .scroll-wheel, .corner-btn {
 
 /* Footer */
 .hub-footer {
-  margin-top: 48px;
+  margin-top: auto;
   padding-top: 20px;
   border-top: 1px solid var(--border);
   display: flex;
@@ -867,7 +871,7 @@ button, [role="button"], .mouse-btn, .scroll-wheel, .corner-btn {
 }
 
 @media (max-width: 780px) {
-  .hub-view { padding: 16px 16px max(56px, env(safe-area-inset-bottom)); }
+  .hub-view { padding: 16px 16px max(24px, env(safe-area-inset-bottom)); }
   .hero-split { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 8px 0 32px; }
   .feature-rows { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .hub-grid { grid-template-columns: minmax(0, 1fr); }
@@ -1093,6 +1097,10 @@ html[data-view="mouse"][data-phone-theme="light"] body {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--m-muted);
+}
+
+.latency-text:empty {
+  display: none;
 }
 
 .corner-btn {
@@ -1423,10 +1431,28 @@ html[data-view="mouse"][data-phone-theme="light"] body {
   padding: 4px 16px max(16px, env(safe-area-inset-bottom));
 }
 
+/* Not connected yet: the mouse deck is not useful, so give the connect card
+   the whole screen instead of leaving a big empty controller behind it. */
+.mouse-view[data-deck="hidden"] .mouse-deck-wrap {
+  display: none;
+}
+
+.mouse-view[data-deck="hidden"] .surface-center-info {
+  flex: 1;
+  justify-content: center;
+  padding-top: 12px;
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+}
+
+.mouse-view[data-deck="hidden"] #gameModeBtn,
+.mouse-view[data-deck="hidden"] #volumeTrigger {
+  display: none;
+}
+
 .connect-card {
   pointer-events: auto;
   width: 100%;
-  max-width: 340px;
+  max-width: 360px;
   background: var(--m-card);
   border: 1px solid var(--m-border-strong);
   border-radius: 16px;
@@ -1434,6 +1460,48 @@ html[data-view="mouse"][data-phone-theme="light"] body {
   text-align: left;
   color: var(--m-text);
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.28);
+}
+
+/* Welcoming header shown only while there is no mouse connection. */
+.connect-hero {
+  display: none;
+  text-align: center;
+  pointer-events: none;
+  padding: 0 8px;
+}
+
+.mouse-view[data-deck="hidden"] .connect-hero {
+  display: block;
+  margin-bottom: 20px;
+}
+
+.connect-hero img {
+  border-radius: 14px;
+  margin-bottom: 12px;
+}
+
+.connect-hero h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
+.connect-hero p {
+  margin: 0 auto;
+  max-width: 300px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--m-muted);
+}
+
+.connect-tip {
+  margin: 12px 0 0 !important;
+  font-size: 11.5px !important;
+  line-height: 1.4;
+  color: var(--m-muted);
+  opacity: 0.82;
 }
 
 .btn-phone-ghost {

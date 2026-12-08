@@ -549,6 +549,9 @@ let ws = null;              // direct LAN WebSocket fallback (manual mode only)
 let rtcPc = null;
 let rtcDc = null;
 let sigWs = null;           // signaling WebSocket
+let relayMode = false;       // true when input is relayed over the signal socket
+let relayPreferred = false;  // relay already worked in this session
+let relayTimer = null;
 let reconnectTimer = null;
 let connectTimer = null;
 let pendingCandidates = [];
@@ -584,11 +587,15 @@ const scrollBuf = new ArrayBuffer(5);
 const scrollView = new DataView(scrollBuf);
 
 function isTransportOpen() {
-  return (rtcDc && rtcDc.readyState === 'open') || (ws && ws.readyState === WebSocket.OPEN);
+  return (rtcDc && rtcDc.readyState === 'open')
+    || (relayMode && sigWs && sigWs.readyState === WebSocket.OPEN)
+    || (ws && ws.readyState === WebSocket.OPEN);
 }
 
 function sendRaw(buf) {
-  if (rtcDc && rtcDc.readyState === 'open') {
+  if (relayMode && sigWs && sigWs.readyState === WebSocket.OPEN) {
+    sigWs.send(buf);
+  } else if (rtcDc && rtcDc.readyState === 'open') {
     rtcDc.send(buf);
   } else if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(buf);
@@ -597,7 +604,9 @@ function sendRaw(buf) {
 
 function sendControl(obj) {
   const txt = JSON.stringify(obj);
-  if (rtcDc && rtcDc.readyState === 'open') {
+  if (relayMode && sigWs && sigWs.readyState === WebSocket.OPEN) {
+    sigWs.send(txt);
+  } else if (rtcDc && rtcDc.readyState === 'open') {
     rtcDc.send(txt);
   } else if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(txt);
@@ -667,13 +676,15 @@ function handleIncomingText(txt) {
     } else if (msg.type === 'auth_ok') {
       authUnlocked = true;
       lastDcPongTs = Date.now();
+      clearTimeout(relayTimer);
+      relayTimer = null;
       if (pendingPin) saveVerifiedPin(sessionToken, pendingPin);
       pendingPin = '';
       pinCard.classList.add('hidden');
       phoneConnectCard.classList.add('hidden');
       pinError.classList.add('hidden');
       disconnectBtn.classList.remove('hidden');
-      setStatus('live', 'Live', '--ms');
+      setStatus('live', relayMode ? 'Live · relay' : 'Live', '--ms');
       applySettingsToUI();
       sendControl({ type: 'get_settings' });
       if (settings.tracking_mode === 'desk') enableDeskSensors();
@@ -701,7 +712,7 @@ function handleIncomingText(txt) {
         pinCard.classList.add('hidden');
         phoneConnectCard.classList.add('hidden');
         disconnectBtn.classList.remove('hidden');
-        setStatus('live', 'Live', '--ms');
+        setStatus('live', relayMode ? 'Live · relay' : 'Live', '--ms');
       }
       // Preserve phone-calibrated fusion & layout defaults when connecting to desktop
       const preserved = {
@@ -718,10 +729,12 @@ function handleIncomingText(txt) {
       if (volPtrId === null) {
         syncVolumeDial(msg.volume, !!msg.muted);
       }
-    } else if (msg.type === 'pong') {
+    } else if (msg.type === 'pong' || msg.type === 'rpong') {
       lastDcPongTs = Date.now();
-      const rtt = Math.max(1, Math.round(performance.now() - msg.t));
-      latencyText.textContent = `${rtt}ms`;
+      if (typeof msg.t === 'number') {
+        const rtt = Math.max(1, Math.round(performance.now() - msg.t));
+        latencyText.textContent = `${rtt}ms`;
+      }
     }
   } catch {}
 }
@@ -752,6 +765,7 @@ if (pinInput) {
 if (pinCancelBtn) {
   pinCancelBtn.addEventListener('click', () => {
     manualDisconnect = true;
+    relayPreferred = false;
     authUnlocked = false;
     pendingPin = '';
     clearVerifiedPin(sessionToken);
@@ -780,7 +794,19 @@ if (pinCancelBtn) {
 function setStatus(state, text, latency) {
   statusDot.className = state === 'live' ? 'dot connected' : state === 'linking' ? 'dot' : 'dot error';
   statusText.textContent = text;
-  if (latency !== undefined) latencyText.textContent = latency;
+  if (latency !== undefined) {
+    latencyText.textContent = state === 'live' && latency !== '--ms' ? latency : '';
+  }
+  if (mouseView) {
+    mouseView.dataset.conn = state;
+    if (state === 'live') {
+      mouseView.dataset.deck = 'shown';
+    } else if (state === 'offline') {
+      mouseView.dataset.deck = 'hidden';
+    } else if (state === 'linking' && !wasLive && !authUnlocked) {
+      mouseView.dataset.deck = 'hidden';
+    }
+  }
 }
 
 function markOffline(hint) {
@@ -821,6 +847,9 @@ function scheduleReconnect() {
 
 function closeAllTransports() {
   closingOnPurpose = true;
+  relayMode = false;
+  clearTimeout(relayTimer);
+  relayTimer = null;
   clearTimeout(reconnectTimer);
   clearTimeout(connectTimer);
   clearTimeout(wakeProbeTimer);
@@ -851,11 +880,48 @@ function clearConnectHint() {
   if (el) el.remove();
 }
 
+// Last-resort path when a direct DataChannel cannot be opened (router client
+// isolation, different subnets, strict carrier NAT). Input then rides the
+// same encrypted signaling socket the handshake uses. It is slower than a
+// direct link but it keeps the mouse working; no data is stored.
+function enterRelay(reason) {
+  if (manualDisconnect || !sessionToken) return false;
+  const s = sigWs;
+  if (!s || s.readyState !== WebSocket.OPEN) return false;
+  if (relayMode) return true;
+  dbg('switch to relay: ', reason);
+  clearTimeout(connectTimer);
+  clearTimeout(iceDropTimer);
+  closingOnPurpose = true;
+  if (rtcDc) { try { rtcDc.close(); } catch {} rtcDc = null; }
+  if (rtcPc) { try { rtcPc.close(); } catch {} rtcPc = null; }
+  closingOnPurpose = false;
+  relayMode = true;
+  relayPreferred = true;
+  authUnlocked = false;
+  wasLive = true;
+  reconnectAttempts = 0;
+  setStatus('linking', 'Connecting', '--ms');
+  phoneConnectCard.classList.add('hidden');
+  try { s.send(JSON.stringify({ type: 'hello', role: 'phone' })); } catch { return false; }
+  const saved = getSavedPin(sessionToken);
+  if (saved) { try { s.send(JSON.stringify({ type: 'auth', pin: saved })); } catch {} }
+  clearTimeout(relayTimer);
+  relayTimer = setTimeout(() => {
+    if (relayMode && !authUnlocked && pinCard.classList.contains('hidden')) {
+      closeAllTransports();
+      markOffline('Laptop not found. Open MobiMouse on your computer and scan the new QR code.');
+    }
+  }, 7000);
+  return true;
+}
+
 function connectWebRTC(sid) {
   if (!sid) return;
   closingOnPurpose = true;
   closeAllTransports();
   closingOnPurpose = false;
+  relayMode = false;
 
   sessionToken = sid;
   localStorage.setItem('mobimouse_session', sid);
@@ -892,6 +958,13 @@ function connectWebRTC(sid) {
     dbg('softDrop', reason);
     if (closingOnPurpose || manualDisconnect) return;
     if (rtcPc && rtcPc !== pc) return;
+
+    // Direct link failed. Try the relayed path while the signaling socket is
+    // still open; this is what makes the phone work on networks where the two
+    // devices cannot reach each other directly.
+    const canRetryDirect = wasLive && sessionToken && reconnectAttempts < 2;
+    if (peerReady && !canRetryDirect && enterRelay(reason)) return;
+
     closingOnPurpose = true;
     clearTimeout(connectTimer);
     clearTimeout(iceDropTimer);
@@ -903,7 +976,9 @@ function connectWebRTC(sid) {
     if (sigWs === socket) sigWs = null;
     closingOnPurpose = false;
     authUnlocked = false;
-    if (wasLive && sessionToken) {
+    if (canRetryDirect) {
+      scheduleReconnect();
+    } else if (wasLive && sessionToken) {
       scheduleReconnect();
     } else {
       hardFail(reason);
@@ -1040,7 +1115,8 @@ function connectWebRTC(sid) {
       peerReady = !!msg.peer;
       if (peerReady) {
         clearConnectHint();
-        sendOffer();
+        if (relayPreferred) enterRelay('resuming relayed session');
+        else sendOffer();
       } else {
         if (!wasLive) {
           showConnectHint('Looking for your laptop… open MobiMouse on it if it is not running.');
@@ -1055,7 +1131,8 @@ function connectWebRTC(sid) {
       dbg('peer joined');
       peerReady = true;
       clearConnectHint();
-      if (offered) restartOffer(); else sendOffer();
+      if (relayPreferred) enterRelay('resuming relayed session');
+      else if (offered) restartOffer(); else sendOffer();
     } else if (msg.type === 'answer' && pc && msg.sdp) {
       try {
         await pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
@@ -1086,6 +1163,9 @@ function connectWebRTC(sid) {
     } else if (msg.type === 'peer-left' || msg.type === 'bye') {
       dbg('peer-left/bye');
       softDrop('Laptop disconnected. Trying to reconnect…');
+    } else if (relayMode) {
+      // Data-plane messages arriving over the relayed socket.
+      handleIncomingText(ev.data);
     }
   };
 
@@ -1097,6 +1177,12 @@ function connectWebRTC(sid) {
     clearInterval(heartbeat);
     if (signalHeartbeat === heartbeat) signalHeartbeat = null;
     if (closingOnPurpose || manualDisconnect) return;
+    if (relayMode) {
+      // The relayed link is gone; start over on the signaling socket.
+      relayMode = false;
+      scheduleReconnect();
+      return;
+    }
     // The signaling socket is only used to set the call up. Once the
     // peer-to-peer channel is open it carries the input by itself, so a
     // dropped relay socket must not put a working mouse into "Reconnecting".
@@ -1117,7 +1203,7 @@ function connectWebRTC(sid) {
     if (!isTransportOpen()) {
       softDrop('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
     }
-  }, 11000);
+  }, 9000);
 }
 
 // Direct LAN WebSocket (only used from Settings → Manual connection, or when
@@ -1131,6 +1217,7 @@ function connectToHost(host) {
   localStorage.setItem('smartmouse_host', targetHost);
   phoneHostInput.value = targetHost;
 
+  relayPreferred = false;
   closeAllTransports();
   const useSecure = location.protocol === 'https:';
   const port = useSecure ? 8788 : 8787;
@@ -1181,7 +1268,7 @@ function verifyOrRestoreConnection() {
   if (sigOpen && isTransportOpen()) {
     const probeSentAt = Date.now();
     try { s.send(JSON.stringify({ type: 'ping' })); } catch {}
-    sendControl({ type: 'ping', t: performance.now() });
+    sendControl({ type: relayMode ? 'rp' : 'ping', t: performance.now() });
     clearTimeout(wakeProbeTimer);
     wakeProbeTimer = setTimeout(() => {
       if (manualDisconnect || !sessionToken) return;
@@ -1215,6 +1302,7 @@ window.addEventListener('online', () => {
 
 disconnectBtn.addEventListener('click', () => {
   manualDisconnect = true;
+  relayPreferred = false;
   reconnectAttempts = 0;
   wasLive = false;
   authUnlocked = false;
@@ -1261,6 +1349,7 @@ function handleScannedValue(raw) {
   if (sid) {
     stopQrCam();
     manualDisconnect = false;
+    relayPreferred = false;
     reconnectAttempts = 0;
     wasLive = false;
     connectWebRTC(sid);
@@ -1359,6 +1448,15 @@ if (settingsScanBtn) {
 }
 
 if (sessionToken && isMobile) {
+  // Reconnecting to a session this phone has used before? Try quietly, but
+  // never leave a blank screen: show the connect card if it is not live soon.
+  if (getSavedPin(sessionToken)) {
+    setTimeout(() => {
+      if (!authUnlocked && !isTransportOpen()) phoneConnectCard.classList.remove('hidden');
+    }, 1200);
+  } else {
+    phoneConnectCard.classList.remove('hidden');
+  }
   connectWebRTC(sessionToken);
 } else if (targetHost && (location.port === '8787' || location.port === '8788')) {
   connectToHost(targetHost);
@@ -1374,7 +1472,7 @@ setInterval(() => {
       if (sessionToken && !manualDisconnect) connectWebRTC(sessionToken);
       return;
     }
-    sendControl({ type: 'ping', t: performance.now() });
+    sendControl({ type: relayMode ? 'rp' : 'ping', t: performance.now() });
   }
 }, 2000);
 
@@ -1608,6 +1706,8 @@ function scheduleSensorHealthCheck() {
         sensorChromeBtn.href = chromeIntentUrl();
         sensorChromeBtn.classList.remove('hidden');
       }
+      // Calibrating is meaningless until the sensors actually deliver data.
+      if (calibrateBtn) calibrateBtn.classList.add('hidden');
       sensorAlert.classList.remove('hidden');
     }
   }, 1400);
@@ -1636,6 +1736,7 @@ function onDeviceMotion(e) {
   motionEventCount++;
   if (motionEventCount === 1) {
     sensorAlert.classList.add('hidden');
+    if (calibrateBtn) calibrateBtn.classList.remove('hidden');
   }
 
   const now = performance.now();
@@ -1960,6 +2061,9 @@ function applySettingsToUI() {
     }
   }
   deskActions.classList.toggle('hidden', settings.tracking_mode !== 'desk' || !authUnlocked);
+  if (calibrateBtn) {
+    calibrateBtn.classList.toggle('hidden', settings.tracking_mode === 'desk' && motionEventCount === 0);
+  }
   if (settings.tracking_mode === 'desk') enableDeskSensors();
   modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === settings.tracking_mode));
 

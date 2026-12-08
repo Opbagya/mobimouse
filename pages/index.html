@@ -216,7 +216,7 @@
             <li>Paste the command into Terminal or PowerShell and press Enter.</li>
             <li>Open <strong>MobiMouse</strong> from Spotlight on Mac or Start Menu on Windows.</li>
             <li id="osNote">On Mac, allow <strong>MobiMouse</strong> under System Settings &gt; Privacy &amp; Security &gt; Accessibility.</li>
-            <li>All cursor data stays on your local Wi-Fi. Nothing is uploaded.</li>
+            <li>Your phone normally talks straight to your laptop over local Wi-Fi. If a network blocks that, MobiMouse falls back to an encrypted relay and stores nothing.</li>
           </ol>
         </div>
 
@@ -263,7 +263,7 @@
   </div>
 
   <!-- 2. PHONE MOUSE SURFACE VIEW -->
-  <main class="mouse-view hidden" id="mouseView" aria-label="Mouse surface">
+  <main class="mouse-view hidden" id="mouseView" data-deck="hidden" data-conn="offline" aria-label="Mouse surface">
     <div class="surface-grid" aria-hidden="true"></div>
 
     <!-- Top-Left Status & Screen Lock -->
@@ -346,9 +346,15 @@
     <div class="surface-center-info">
       <div id="sensorLiveDebug" class="hidden" style="font-family:var(--font-mono);font-size:10px;opacity:0.65;"></div>
 
+      <div class="connect-hero" id="connectHero">
+        <img src="/icon.svg" width="56" height="56" alt="" />
+        <h2>Use this phone as your mouse</h2>
+        <p>Open MobiMouse on your computer to get started.</p>
+      </div>
+
       <div class="connect-card hidden" id="phoneConnectCard">
-        <h3>Connect to computer</h3>
-        <p>Open MobiMouse on your laptop and scan the QR code. Both devices need the same Wi-Fi.</p>
+        <h3>Scan the QR code</h3>
+        <p>Point your camera at the code on your laptop screen. Both devices need the same Wi-Fi.</p>
         <div class="scan-btn-wrap" id="scanWrap">
           <button type="button" class="btn btn-accent" id="qrScanBtn" style="flex:1;min-height:44px;">Scan QR</button>
           <button type="button" class="btn btn-phone-ghost" id="backToHubBtn" style="flex:1;min-height:44px;">Setup guide</button>
@@ -357,6 +363,8 @@
         <p id="scanHint" class="hidden" style="margin:8px 0 0;font-size:12px;color:#E5C07B;">
           Camera blocked here. Use your phone Camera app to scan the QR, or see Setup guide.
         </p>
+
+        <p class="connect-tip">Still stuck? Turn off any VPN on this phone, and use the same Wi-Fi as the laptop.</p>
 
         <a id="openChromeLink" class="chrome-jump-btn hidden" href="#">Open in Chrome (sensors blocked in Brave)</a>
       </div>
