@@ -1203,7 +1203,7 @@ function connectWebRTC(sid) {
     if (!isTransportOpen()) {
       softDrop('Laptop not found. Open MobiMouse on your computer and scan the new QR.');
     }
-  }, 9000);
+  }, 7000);
 }
 
 // Direct LAN WebSocket (only used from Settings → Manual connection, or when
