@@ -64,6 +64,7 @@ mod macos_access {
             attribute: *const c_void,
             value: *mut *const c_void,
         ) -> i32;
+        fn AXUIElementGetPid(element: *const c_void, pid: *mut i32) -> i32;
     }
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
@@ -102,6 +103,9 @@ mod macos_access {
 
     /// Check whether the currently focused macOS UI element is a text input
     /// (text field, text area, search box, combo box, or editable web field).
+    /// The element must also belong to the frontmost app: right after a click on
+    /// the desktop or another window macOS keeps reporting the previous text
+    /// field for a moment, which used to leave the phone keyboard bar open.
     pub fn focused_is_text_input() -> bool {
         unsafe {
             if !AXIsProcessTrusted() {
@@ -119,8 +123,32 @@ mod macos_access {
             let mut elem: *const c_void = std::ptr::null();
             let err = AXUIElementCopyAttributeValue(sys, attr_focused, &mut elem);
             CFRelease(attr_focused);
-            CFRelease(sys);
             if err != 0 || elem.is_null() {
+                CFRelease(sys);
+                return false;
+            }
+
+            // Which app owns the focused element, and which app is in front?
+            let mut elem_pid: i32 = 0;
+            let pid_ok = AXUIElementGetPid(elem, &mut elem_pid) == 0 && elem_pid != 0;
+            let mut same_app = true;
+            let attr_app = CFStringCreateWithCString(
+                std::ptr::null(),
+                b"AXFocusedApplication\0".as_ptr() as *const i8,
+                0x08000100,
+            );
+            let mut app_el: *const c_void = std::ptr::null();
+            if AXUIElementCopyAttributeValue(sys, attr_app, &mut app_el) == 0 && !app_el.is_null() {
+                let mut app_pid: i32 = 0;
+                if AXUIElementGetPid(app_el, &mut app_pid) == 0 && app_pid != 0 && pid_ok {
+                    same_app = app_pid == elem_pid;
+                }
+                CFRelease(app_el);
+            }
+            CFRelease(attr_app);
+            CFRelease(sys);
+            if !same_app {
+                CFRelease(elem);
                 return false;
             }
 
@@ -309,7 +337,8 @@ fn set_system_volume(pct: u8) {
 fn schedule_text_focus_check(broadcast_tx: &tokio::sync::broadcast::Sender<String>) {
     let tx = broadcast_tx.clone();
     thread::spawn(move || {
-        thread::sleep(std::time::Duration::from_millis(60));
+        // Give the window server a moment to move focus before asking AX.
+        thread::sleep(std::time::Duration::from_millis(110));
         let focused = macos_access::focused_is_text_input();
         let msg = serde_json::json!({
             "type": "text_focus",

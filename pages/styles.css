@@ -2281,3 +2281,22 @@ html[data-phone-theme="light"] .type-close-btn {
 .mouse-view[data-mode="trackpad"] .trackpad-hint {
   pointer-events: auto;
 }
+
+/* Trackpad typing bar: before the keyboard is up, show that the bar is waiting
+   for a tap. Once the field has focus the hint disappears. */
+.type-bar.waiting .type-sink {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-dim);
+  animation: typeWait 1.6s var(--ease-out) infinite;
+}
+.type-bar.waiting .type-sink::placeholder {
+  color: var(--accent);
+  opacity: 0.95;
+}
+@keyframes typeWait {
+  0%, 100% { box-shadow: 0 0 0 2px var(--accent-dim); }
+  50% { box-shadow: 0 0 0 5px var(--accent-dim); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .type-bar.waiting .type-sink { animation: none; }
+}

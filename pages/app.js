@@ -2,6 +2,15 @@ import { MouseSound } from '/sound.js';
 import { DeskSensorFusion } from '/desk-fusion.js';
 
 if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  // A new build takes over on the next background refresh; reload once so the
+  // phone never keeps running an old copy of the app after an update.
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return;
+    if (sessionStorage.getItem('mm_sw_reloaded') === '1') return;
+    try { sessionStorage.setItem('mm_sw_reloaded', '1'); } catch {}
+    location.reload();
+  });
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
@@ -698,6 +707,11 @@ function sendVolumeSet(pct) {
 function handleIncomingText(txt) {
   try {
     const msg = JSON.parse(txt);
+    if (DEBUG) {
+      window.__mmMsgs = window.__mmMsgs || [];
+      window.__mmMsgs.push(msg.type === 'text_focus' ? `${msg.type}:${msg.focused}` : msg.type);
+      if (window.__mmMsgs.length > 60) window.__mmMsgs.shift();
+    }
     if (msg.type === 'auth_required') {
       authUnlocked = false;
       const saved = getSavedPin(sessionToken);
@@ -855,6 +869,7 @@ function setStatus(state, text, latency) {
 function markOffline(hint) {
   clearTimeout(connectTimer);
   authUnlocked = false;
+  hideTypeBar();
   setStatus('offline', 'Offline', '--ms');
   disconnectBtn.classList.add('hidden');
   pinCard.classList.add('hidden');
@@ -1589,6 +1604,22 @@ let tapDragging = false;
 
 const TRACKPAD_UI_IGNORE = '.button-cluster, .top-bar, .corner-btn, .volume-popover, .desk-actions, .connect-card, .settings-sheet';
 
+// ── macOS-style trackpad acceleration ──
+// Gain is derived from how fast the finger is moving (px per ms), not from the
+// size of a single pointer event. Event size depends on the phone's touch
+// sample rate, so the old per-event curve made a fast flick feel slow on a
+// 120 Hz screen and twitchy on a slow one. Slow drags stay near 1:1 for
+// precision; a fast swipe ramps to ~5x so a short flick crosses the screen.
+const TP_GAIN_REF = 0.45; // 450 px/s — middle of the curve
+let tpSpeed = 0; // smoothed finger speed, px/ms
+
+function trackpadGain(speedPxPerMs, sensitivity) {
+  const sens = Number.isFinite(sensitivity) && sensitivity > 0 ? sensitivity : 1.4;
+  const v = Math.max(0, Number.isFinite(speedPxPerMs) ? speedPxPerMs : 0);
+  const curve = 0.72 + 2.1 * Math.pow(v / TP_GAIN_REF, 0.78);
+  return Math.max(0.4, Math.min(5.8, (curve * sens) / 1.4));
+}
+
 mouseView.addEventListener('pointerdown', (e) => {
   if (!authUnlocked) return;
   if (settings.tracking_mode === 'desk') {
@@ -1601,8 +1632,9 @@ mouseView.addEventListener('pointerdown', (e) => {
   if (isPalm(e)) return;
   sound.unlock();
   mouseView.setPointerCapture(e.pointerId);
-  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, t: 0 });
   if (activePointers.size === 1) {
+    tpSpeed = 0;
     const now = performance.now();
     tapStartTime = now;
     tapMoved = false;
@@ -1627,13 +1659,33 @@ mouseView.addEventListener('pointermove', (e) => {
   const prev = activePointers.get(e.pointerId);
   if (!prev || isPalm(e)) return;
 
-  let dx = e.clientX - prev.x;
-  let dy = e.clientY - prev.y;
-  prev.x = e.clientX;
-  prev.y = e.clientY;
+  // Coalesced events carry the points the browser merged into this frame, so a
+  // fast swipe keeps its true path instead of one big jump per frame.
+  const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
+  const points = coalesced && coalesced.length ? coalesced : [e];
+
+  let dx = 0;
+  let dy = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    dx += p.clientX - prev.x;
+    dy += p.clientY - prev.y;
+    prev.x = p.clientX;
+    prev.y = p.clientY;
+  }
   const stepDist = Math.hypot(dx, dy);
   tapTotalDist += stepDist;
   if (tapTotalDist > 5) tapMoved = true;
+
+  const now = (typeof e.timeStamp === 'number' && e.timeStamp > 0) ? e.timeStamp : performance.now();
+  if (prev.t && now > prev.t) {
+    const dt = Math.min(64, Math.max(3, now - prev.t));
+    const inst = stepDist / dt;
+    const alpha = 1 - Math.exp(-dt / 35);
+    tpSpeed += (inst - tpSpeed) * alpha;
+  }
+  prev.t = now;
+  if (stepDist <= 0) return;
 
   // Map touch deltas cleanly when phone is in software 90-deg landscape mode.
   if (isCssRotated()) {
@@ -1656,9 +1708,9 @@ mouseView.addEventListener('pointermove', (e) => {
       sendButton(0, 1);
       haptic(10);
     }
-    const accel = 1 + 0.075 * Math.min(stepDist, 16);
-    const sx = dx * settings.sensitivity * accel * (settings.invert_x ? -1 : 1);
-    const sy = dy * settings.sensitivity * accel * (settings.invert_y ? -1 : 1);
+    const gain = trackpadGain(tpSpeed, settings.sensitivity);
+    const sx = dx * gain * (settings.invert_x ? -1 : 1);
+    const sy = dy * gain * (settings.invert_y ? -1 : 1);
     sendMove(sx, sy);
   }
 });
@@ -1668,6 +1720,7 @@ function handleSurfaceEnd(e) {
   activePointers.delete(e.pointerId);
 
   if (activePointers.size === 0) {
+    tpSpeed = 0;
     if (tapDragging) {
       tapDragging = false;
       tapDragCandidate = false;
@@ -1678,6 +1731,7 @@ function handleSurfaceEnd(e) {
 
     const elapsed = performance.now() - tapStartTime;
     if (maxPointersInGesture === 1 && !tapMoved && elapsed < 240) {
+      lastSurfaceTapTs = performance.now();
       sendButton(0, 2);
       sound.playClick(true);
       haptic(10);
@@ -1713,6 +1767,8 @@ const typeCloseBtn = document.getElementById('typeCloseBtn');
 const typeOpenBtn = document.getElementById('typeOpenBtn');
 let typeBarOpen = false;
 let typeComposing = false;
+let typeSinkFocused = false;
+let lastSurfaceTapTs = 0;
 
 function handleTextFocus(focused) {
   if (!authUnlocked || settings.tracking_mode !== 'trackpad') {
@@ -1729,10 +1785,24 @@ function showTypeBar() {
   if (!typeBarOpen) {
     typeBarOpen = true;
     typeBar.classList.remove('hidden');
-    // Keep the chord of the tap alive so Android/iOS attach the keyboard.
-    requestAnimationFrame(() => {
-      try { typeSink.focus({ preventScroll: true }); } catch { try { typeSink.focus(); } catch {} }
-    });
+    syncTypeBarPosition();
+    // Phones only show their on-screen keyboard when focus happens inside a real
+    // touch. The Mac reports the text field a few milliseconds after our tap, so
+    // try to spend that same touch's activation — and if the browser refuses,
+    // the bar stays up and a single tap on it opens the keyboard.
+    const recentTouch = performance.now() - lastSurfaceTapTs < 1200;
+    if (recentTouch) focusTypeSink();
+  }
+  if (!typeSinkFocused) {
+    typeBar.classList.add('waiting');
+  }
+}
+
+function focusTypeSink() {
+  try {
+    typeSink.focus({ preventScroll: true });
+  } catch {
+    try { typeSink.focus(); } catch {}
   }
 }
 
@@ -1740,10 +1810,43 @@ function hideTypeBar() {
   if (!typeBar) return;
   typeBarOpen = false;
   typeBar.classList.add('hidden');
+  typeBar.classList.remove('waiting');
   typeSink.value = '';
   try { typeSink.blur(); } catch {}
 }
+
+// Keep the bar sitting on top of the on-screen keyboard (iOS shrinks the visual
+// viewport instead of the layout viewport, so a plain fixed element ends up
+// hidden behind the keys).
+function syncTypeBarPosition() {
+  if (!typeBar) return;
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const gap = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+  typeBar.style.bottom = `calc(${Math.round(gap)}px + max(10px, env(safe-area-inset-bottom)))`;
+}
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', syncTypeBarPosition);
+  window.visualViewport.addEventListener('scroll', syncTypeBarPosition);
+}
+
 if (DEBUG) window.__mmTextFocus = handleTextFocus;
+if (DEBUG) {
+  window.__mmDbg = () => ({
+    ws: ws ? ws.readyState : null,
+    sig: sigWs ? sigWs.readyState : null,
+    relay: relayPreferred,
+    relayMode,
+    dc: rtcDc ? rtcDc.readyState : null,
+    pc: rtcPc ? rtcPc.connectionState : null,
+    lastTap: lastSurfaceTapTs,
+    barOpen: typeBarOpen,
+    focused: typeSinkFocused,
+    mode: settings.tracking_mode,
+    auth: authUnlocked,
+  });
+}
 
 function flushTypeText() {
   const text = typeSink.value;
@@ -1753,6 +1856,15 @@ function flushTypeText() {
 }
 
 if (typeSink) {
+  typeSink.addEventListener('focus', () => {
+    typeSinkFocused = true;
+    typeBar.classList.remove('waiting');
+    syncTypeBarPosition();
+  });
+  typeSink.addEventListener('blur', () => {
+    typeSinkFocused = false;
+    if (typeBarOpen) typeBar.classList.add('waiting');
+  });
   typeSink.addEventListener('compositionstart', () => { typeComposing = true; });
   typeSink.addEventListener('compositionend', () => {
     typeComposing = false;
@@ -1792,6 +1904,14 @@ if (typeCloseBtn) {
     e.preventDefault();
     hideTypeBar();
     haptic(8);
+  });
+}
+if (typeBar) {
+  // Any tap on the bar itself is a real user gesture — use it to open the
+  // keyboard even when the browser refused the automatic focus.
+  typeBar.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('#typeCloseBtn')) return;
+    if (!typeSinkFocused) focusTypeSink();
   });
 }
 if (typeOpenBtn) {
