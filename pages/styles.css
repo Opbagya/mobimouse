@@ -1470,7 +1470,7 @@ html[data-view="mouse"][data-phone-theme="light"] body {
   padding: 0 8px;
 }
 
-.mouse-view[data-deck="hidden"] .connect-hero {
+.mouse-view[data-deck="hidden"][data-conn="offline"] .connect-hero {
   display: block;
   margin-bottom: 20px;
 }
