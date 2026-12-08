@@ -51,60 +51,37 @@ if [ "$OS" = "Darwin" ]; then
   <key>CFBundleExecutable</key><string>mobimouse</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <!-- Background agent: no Dock icon, so macOS never reports it as
-       "not responding" for not running an AppKit event loop. Spotlight and
-       the Connect window are how you interact with it. -->
-  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
 EOF
-  codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
-  # Clear any stale TCC entry bound to an older ad-hoc build's CDHash so macOS
-  # prompts cleanly for this exact binary instead of showing a zombie ON toggle.
-  tccutil reset Accessibility com.mobimouse.receiver >/dev/null 2>&1 || true
-  tccutil reset PostEvent com.mobimouse.receiver >/dev/null 2>&1 || true
+  # Remember how the previous copy was signed before we replace it.
+  OLD_DR="$(codesign -d -r- "$APP_DIR" 2>/dev/null | tail -n 1)"
+  # Sign with an identifier-based requirement instead of a build hash. Ad-hoc
+  # signatures change with every compile, which made macOS forget the
+  # Accessibility permission after each update; this keeps it stable.
+  codesign --force --deep --sign - --identifier com.mobimouse.receiver \
+    --requirements '=designated => identifier "com.mobimouse.receiver"' "$APP_DIR" 2>/dev/null \
+    || codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
+  # Only clear the old TCC record when upgrading from a build that used the
+  # per-build hash, so existing users do not have to allow again.
+  if [ "$OLD_DR" != 'designated => identifier "com.mobimouse.receiver"' ]; then
+    tccutil reset Accessibility com.mobimouse.receiver >/dev/null 2>&1 || true
+    tccutil reset PostEvent com.mobimouse.receiver >/dev/null 2>&1 || true
+  fi
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" 2>/dev/null || true
   touch "$APP_DIR"
   mdimport "$APP_DIR" 2>/dev/null || true
 
-  # Enable Auto-Start on Login via LaunchAgent
-  mkdir -p "$HOME/Library/LaunchAgents"
-  cat > "$PLIST_AGENT" << EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>com.mobimouse.receiver</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$APP_DIR/Contents/MacOS/mobimouse</string>
-    <string>--no-open</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <!-- Stay in the desktop session so macOS can show its permission prompt. -->
-  <key>LimitLoadToSessionType</key><string>Aqua</string>
-  <!-- If anything ever goes wrong, restart at most every 10s instead of
-       flooding the screen with crash dialogs. -->
-  <key>ThrottleInterval</key><integer>10</integer>
-</dict>
-</plist>
-EOF
+  # Remove any old background LaunchAgent so closing MobiMouse's window quits it cleanly.
   launchctl unload "$PLIST_AGENT" 2>/dev/null || true
-  launchctl load "$PLIST_AGENT" 2>/dev/null || true
+  rm -f "$PLIST_AGENT"
 
-  # Wait for the receiver, then show the MobiMouse desktop homepage.
-  i=0
-  while [ "$i" -lt 40 ]; do
-    if curl -fsS -m 1 "http://127.0.0.1:8787/api/info" >/dev/null 2>&1; then break; fi
-    i=$((i + 1))
-    sleep 0.25
-  done
-  open "http://127.0.0.1:8787/" 2>/dev/null || true
+  open -a "$APP_DIR" 2>/dev/null || true
 
   echo ""
-  echo "MobiMouse is installed and running."
-  echo "Open MobiMouse from Spotlight any time, then click Connect Phone."
+  echo "MobiMouse is installed."
+  echo "Open MobiMouse from Spotlight any time — closing its window quits it completely."
   echo "If macOS asks for Accessibility, allow it so the cursor can move."
 else
   if ! command -v cargo >/dev/null 2>&1; then

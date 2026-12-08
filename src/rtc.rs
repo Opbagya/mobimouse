@@ -70,10 +70,11 @@ async fn send_json(sink: &Sink, value: Value) {
 /// peer is closed from our side, so the release must not depend on it.
 fn release_phone(state: &AppState, counted: &Arc<AtomicBool>) {
     if counted.swap(false, Ordering::SeqCst) {
-        let count = state
+        let prev = state
             .connected_phones
-            .fetch_sub(1, Ordering::SeqCst)
-            .saturating_sub(1);
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |c| Some(c.saturating_sub(1)))
+            .unwrap_or(0);
+        let count = prev.saturating_sub(1);
         let status = serde_json::json!({ "type": "status", "connected_phones": count });
         let _ = state.broadcast_tx.send(status.to_string());
     }

@@ -26,10 +26,49 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     mpsc::Sender,
-    Arc, RwLock,
+    Arc, Condvar, Mutex, OnceLock, RwLock,
 };
 use tokio::sync::broadcast;
 use tower_http::cors::{AllowOrigin, CorsLayer};
+
+static SERVER_READY: OnceLock<Arc<(Mutex<bool>, Condvar)>> = OnceLock::new();
+static DISCONNECT_TX: OnceLock<broadcast::Sender<()>> = OnceLock::new();
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn mobimouse_run_macos_window(url_utf8: *const std::ffi::c_char);
+    fn mobimouse_focus_macos_window();
+}
+
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn mobimouse_on_ready() {
+    if !macos_access_granted() {
+        let _ = request_macos_access();
+        if !macos_access_granted() {
+            eprintln!(
+                "[mouse] Waiting for Accessibility permission. Allow MobiMouse in \
+                 System Settings -> Privacy & Security -> Accessibility."
+            );
+        }
+    }
+    if let Some(pair) = SERVER_READY.get() {
+        let (lock, cvar) = &**pair;
+        if let Ok(guard) = lock.lock() {
+            let _ = cvar.wait_timeout_while(guard, std::time::Duration::from_secs(3), |ready| !*ready);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn mobimouse_on_close() {
+    if let Some(tx) = DISCONNECT_TX.get() {
+        let _ = tx.send(());
+    }
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    std::process::exit(0);
+}
 
 const HTTP_PORT: u16 = 8787;
 const HTTPS_PORT: u16 = 8788;
@@ -88,11 +127,10 @@ struct TokenQuery {
     s: Option<String>,
 }
 
-#[tokio::main]
-async fn main() {
-    let no_open = std::env::args().any(|a| a == "--no-open");
+fn main() {
+    let no_open = std::env::args().any(|a| a == "--no-open" || a == "--headless");
 
-    // If MobiMouse is already running in the background, open its homepage instantly and exit
+    // If MobiMouse is already running, focus its window instead of leaving a dead launch
     if std::net::TcpStream::connect_timeout(
         &SocketAddr::from(([127, 0, 0, 1], HTTP_PORT)),
         std::time::Duration::from_millis(150),
@@ -100,32 +138,61 @@ async fn main() {
     .is_ok()
     {
         if !no_open {
+            let _ = ureq::post(&format!("http://127.0.0.1:{HTTP_PORT}/api/focus"))
+                .timeout(std::time::Duration::from_millis(600))
+                .call();
+            #[cfg(not(target_os = "macos"))]
             let _ = open::that(format!("http://127.0.0.1:{HTTP_PORT}/"));
-            // Keep process alive briefly so macOS LaunchServices finishes handoff without "not open anymore"
-            std::thread::sleep(std::time::Duration::from_millis(1500));
         }
         return;
     }
 
-    let lan_ip = local_ip_address::local_ip().ok();
+    let ready_pair = Arc::new((Mutex::new(false), Condvar::new()));
+    let _ = SERVER_READY.set(ready_pair.clone());
 
-    // Ask for the Accessibility permission right here on the main thread.
-    // Doing it on a worker thread used to crash the process on first launch,
-    // before the receiver was even listening.
+    #[cfg(target_os = "macos")]
+    if !no_open {
+        let ready_bg = ready_pair.clone();
+        std::thread::Builder::new()
+            .name("mobimouse-server".to_string())
+            .spawn(move || {
+                let Ok(rt) = tokio::runtime::Runtime::new() else {
+                    std::process::exit(1);
+                };
+                rt.block_on(run_server(true, ready_bg));
+            })
+            .expect("spawn server thread");
+
+        let url = std::ffi::CString::new(format!("http://127.0.0.1:{HTTP_PORT}/")).unwrap();
+        unsafe { mobimouse_run_macos_window(url.as_ptr()) };
+        return;
+    }
+
     if !macos_access_granted() {
         let _ = request_macos_access();
         if !macos_access_granted() {
             eprintln!(
                 "[mouse] Waiting for Accessibility permission. Allow MobiMouse in \
-                 System Settings → Privacy & Security → Accessibility."
+                 System Settings -> Privacy & Security -> Accessibility."
             );
         }
     }
+
+    let Ok(rt) = tokio::runtime::Runtime::new() else {
+        eprintln!("[server] failed to start async runtime");
+        return;
+    };
+    rt.block_on(run_server(no_open, ready_pair));
+}
+
+async fn run_server(no_open: bool, ready_pair: Arc<(Mutex<bool>, Condvar)>) {
+    let lan_ip = local_ip_address::local_ip().ok();
 
     let settings = Arc::new(RwLock::new(load_settings()));
     let (broadcast_tx, _) = broadcast::channel::<String>(64);
     let mouse_tx = spawn_mouse_thread(broadcast_tx.clone());
     let (disconnect_tx, _) = broadcast::channel::<()>(8);
+    let _ = DISCONNECT_TX.set(disconnect_tx.clone());
     let connected_phones = Arc::new(AtomicUsize::new(0));
     let (session_id, pair_pin): (String, String) = {
         use rand::Rng;
@@ -170,6 +237,7 @@ async fn main() {
         .route("/api/pin", get(api_pin))
         .route("/api/qr.svg", get(api_qr))
         .route("/api/disconnect", axum::routing::post(api_disconnect))
+        .route("/api/focus", axum::routing::post(api_focus))
         .route("/api/access", axum::routing::post(api_access))
         .route("/api/selftest", axum::routing::post(api_selftest))
         .route("/ws", get(ws_handler))
@@ -262,12 +330,24 @@ async fn main() {
         Ok(listener) => listener,
         Err(e) => {
             eprintln!("[server] cannot listen on {http_addr}: {e}");
+            let (lock, cvar) = &*ready_pair;
+            if let Ok(mut ready) = lock.lock() {
+                *ready = true;
+                cvar.notify_all();
+            }
             if !no_open {
                 let _ = open::that(format!("http://127.0.0.1:{HTTP_PORT}/"));
             }
             return;
         }
     };
+    {
+        let (lock, cvar) = &*ready_pair;
+        if let Ok(mut ready) = lock.lock() {
+            *ready = true;
+            cvar.notify_all();
+        }
+    }
     if let Err(e) = axum::serve(listener, app).await {
         eprintln!("[server] stopped: {e}");
     }
@@ -465,6 +545,17 @@ async fn api_disconnect(
     Json(serde_json::json!({ "ok": true })).into_response()
 }
 
+async fn api_focus(headers: axum::http::HeaderMap) -> Response {
+    if !is_loopback_host(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        mobimouse_focus_macos_window();
+    }
+    Json(serde_json::json!({ "ok": true })).into_response()
+}
+
 async fn api_qr(State(state): State<AppState>, Query(q): Query<QrQuery>) -> Response {
     if !token_ok(&state, q.s.as_deref()) {
         return StatusCode::FORBIDDEN.into_response();
@@ -587,7 +678,11 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
     }
 
     if peer.is_phone {
-        let count = state.connected_phones.fetch_sub(1, Ordering::SeqCst).saturating_sub(1);
+        let prev = state
+            .connected_phones
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |c| Some(c.saturating_sub(1)))
+            .unwrap_or(0);
+        let count = prev.saturating_sub(1);
         let status = serde_json::json!({ "type": "status", "connected_phones": count });
         let _ = state.broadcast_tx.send(status.to_string());
     }
