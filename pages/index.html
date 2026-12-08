@@ -174,7 +174,7 @@
           </div>
           <div>
             <h3>Sized for your hand</h3>
-            <p>Adjust button height, reach offset, scroll width, and wallpaper anytime.</p>
+            <p>Adjust button height, reach offset, and scroll width anytime.</p>
           </div>
         </div>
 
@@ -348,7 +348,7 @@
 
       <div class="connect-card hidden" id="phoneConnectCard">
         <h3>Connect to computer</h3>
-        <p>Open MobiMouse on your laptop, then scan the QR code.</p>
+        <p>Open MobiMouse on your laptop and scan the QR code. Both devices need the same Wi-Fi.</p>
         <div class="scan-btn-wrap" id="scanWrap">
           <button type="button" class="btn btn-accent" id="qrScanBtn" style="flex:1;min-height:44px;">Scan QR</button>
           <button type="button" class="btn btn-phone-ghost" id="backToHubBtn" style="flex:1;min-height:44px;">Setup guide</button>
@@ -361,19 +361,6 @@
         <a id="openChromeLink" class="chrome-jump-btn hidden" href="#">Open in Chrome (sensors blocked in Brave)</a>
       </div>
 
-      <div class="connect-card hidden" id="pinCard">
-        <h3>Enter desktop passcode</h3>
-        <p>Type the 4-digit passcode shown next to the QR code on your computer screen.</p>
-        <div class="pin-row">
-          <input id="pinInput" class="pin-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" enterkeyhint="done" placeholder="0000" aria-label="4-digit desktop passcode" />
-        </div>
-        <div id="pinError" class="hidden" style="margin:6px 0 0;font-size:12px;color:#E5C07B;text-align:center;"></div>
-        <div class="scan-btn-wrap" style="margin-top:10px;justify-content:center;">
-          <button type="button" class="btn btn-accent" id="pinSubmitBtn" style="flex:1;min-height:44px;">Unlock mouse</button>
-          <button type="button" class="btn btn-phone-ghost" id="pinCancelBtn" style="min-height:44px;">Cancel</button>
-        </div>
-      </div>
-
       <div class="desk-actions hidden" id="deskActions">
         <button type="button" class="calibrate-btn" id="calibrateBtn">Calibrate table sensors</button>
         <div id="sensorAlert" class="hidden phone-browser-note" style="margin-top:6px;max-width:300px;text-align:center;">
@@ -383,6 +370,23 @@
             <a id="sensorChromeBtn" class="btn btn-accent btn-sm hidden" href="#">Open in Chrome</a>
             <button type="button" class="btn btn-dark-ghost btn-sm" id="switchTrackpadBtn">Use touch mode</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Passcode dialog. Lives outside the button deck so typing never
+         reflows or scrolls the mouse surface. -->
+    <div id="pinCard" class="pin-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+      <div class="pin-sheet">
+        <h3 id="pinTitle">Enter desktop passcode</h3>
+        <p>Type the 4-digit passcode shown next to the QR code on your computer screen.</p>
+        <div class="pin-row">
+          <input id="pinInput" class="pin-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" enterkeyhint="done" placeholder="0000" aria-label="4-digit desktop passcode" />
+        </div>
+        <div id="pinError" class="hidden"></div>
+        <div class="pin-actions">
+          <button type="button" class="btn btn-accent" id="pinSubmitBtn">Unlock mouse</button>
+          <button type="button" class="btn btn-phone-ghost" id="pinCancelBtn">Cancel</button>
         </div>
       </div>
     </div>

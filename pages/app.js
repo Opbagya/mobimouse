@@ -763,6 +763,20 @@ if (pinCancelBtn) {
   });
 }
 
+// iOS does not resize the layout viewport for the keyboard, so measure the
+// visual viewport and lift the passcode sheet by whatever the keyboard covers.
+(function syncKeyboardInset() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const apply = () => {
+    const inset = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
+    document.documentElement.style.setProperty('--kb-inset', inset + 'px');
+  };
+  vv.addEventListener('resize', apply);
+  vv.addEventListener('scroll', apply);
+  apply();
+})();
+
 function setStatus(state, text, latency) {
   statusDot.className = state === 'live' ? 'dot connected' : state === 'linking' ? 'dot' : 'dot error';
   statusText.textContent = text;
@@ -1082,7 +1096,17 @@ function connectWebRTC(sid) {
   socket.onclose = () => {
     clearInterval(heartbeat);
     if (signalHeartbeat === heartbeat) signalHeartbeat = null;
-    if (!closingOnPurpose && !manualDisconnect) scheduleReconnect();
+    if (closingOnPurpose || manualDisconnect) return;
+    // The signaling socket is only used to set the call up. Once the
+    // peer-to-peer channel is open it carries the input by itself, so a
+    // dropped relay socket must not put a working mouse into "Reconnecting".
+    // If the data channel really dies, its own onclose rebuilds everything.
+    if (isTransportOpen()) {
+      dbg('signal closed while datachannel open; keeping current state');
+      if (authUnlocked) setStatus('live', 'Live');
+      return;
+    }
+    scheduleReconnect();
   };
 
   clearTimeout(connectTimer);
