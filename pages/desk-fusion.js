@@ -33,6 +33,7 @@ class AxisTracker {
     this.zeroTime = 0;
     this.streak = 0;
     this.streakSign = 0;
+    this.pendingA = 0;
     this.smoothV = 0;
   }
 
@@ -72,30 +73,37 @@ class AxisTracker {
     if (this.moveSign === 0) {
       const absA = Math.abs(a);
       const sgn = Math.sign(a);
-      if (absA >= Math.max(0.60, startThr * 3.5)) {
+      if (absA >= Math.max(0.55, startThr * 3.5)) {
         // Strong intentional push starts immediately on frame 1.
         this.moveSign = sgn;
         this.prevA = a * 0.85;
         this.zeroTime = 0;
         this.streak = 0;
+        this.pendingA = 0;
       } else if (absA >= startThr) {
-        // 2 consecutive same-sign frames (~16 ms) reject single-frame desk knocks
-        // while keeping gentle slides crisp and straight.
-        if (sgn === this.streakSign) this.streak++;
-        else {
+        // 2 consecutive same-sign frames (~16 ms) reject single-frame desk knocks;
+        // preserve the first frame's impulse so gentle slides keep full reach.
+        if (sgn === this.streakSign) {
+          this.streak++;
+        } else {
           this.streakSign = sgn;
           this.streak = 1;
+          this.pendingA = a;
         }
         if (this.streak >= 2) {
           this.moveSign = sgn;
-          this.prevA = a;
+          this.v = 0.5 * this.pendingA * dt;
+          this.prevA = this.pendingA;
+          this.peakA = Math.abs(this.pendingA);
           this.zeroTime = 0;
           this.streak = 0;
+          this.pendingA = 0;
         } else {
           return 0;
         }
       } else {
         this.streak = 0;
+        this.pendingA = 0;
         return 0;
       }
     }

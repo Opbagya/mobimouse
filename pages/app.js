@@ -44,6 +44,10 @@ const DEFAULT_SETTINGS = {
 };
 
 let settings = { ...DEFAULT_SETTINGS };
+let phoneLandscape = false;
+try {
+  phoneLandscape = localStorage.getItem('mobimouse_landscape') === '1';
+} catch {}
 
 try {
   const saved = localStorage.getItem('smartmouse_settings');
@@ -102,6 +106,7 @@ const qrCloseBtn = document.getElementById('qrCloseBtn');
 const scanHint = document.getElementById('scanHint');
 const backToHubBtn = document.getElementById('backToHubBtn');
 const deskActions = document.getElementById('deskActions');
+const trackpadHint = document.getElementById('trackpadHint');
 const calibrateBtn = document.getElementById('calibrateBtn');
 const sensorLiveDebug = document.getElementById('sensorLiveDebug');
 const sensorAlert = document.getElementById('sensorAlert');
@@ -127,6 +132,7 @@ const settingsBackBtn = document.getElementById('settingsBackBtn');
 const closeSettingsBtn = document.getElementById('closeSettingsBtn');
 const switchViewBtn = document.getElementById('switchViewBtn');
 
+const rotateTrigger = document.getElementById('rotateTrigger');
 const volumeTrigger = document.getElementById('volumeTrigger');
 const volHoldRing = document.getElementById('volHoldRing');
 const volumePopover = document.getElementById('volumePopover');
@@ -835,6 +841,7 @@ function setStatus(state, text, latency) {
     } else if (state === 'linking' && !wasLive && !authUnlocked) {
       mouseView.dataset.deck = 'hidden';
     }
+    if (typeof applyRotationUI === 'function') applyRotationUI();
   }
 }
 
@@ -1522,32 +1529,88 @@ function haptic(ms = 12) {
   if (settings.haptics_enabled && navigator.vibrate) navigator.vibrate(ms);
 }
 
-// ── Trackpad Surface ──
+// ── Phone Orientation Toggle (Vertical <-> Horizontal) ──
+function isCssRotated() {
+  return phoneLandscape && mouseView && mouseView.dataset.deck === 'shown' && window.innerHeight > window.innerWidth;
+}
+
+function applyRotationUI() {
+  if (!mouseView) return;
+  const cssRot = isCssRotated();
+  mouseView.dataset.rot = cssRot ? 'landscape-css' : (phoneLandscape ? 'landscape' : 'portrait');
+  if (rotateTrigger) rotateTrigger.classList.toggle('active', phoneLandscape);
+}
+
+async function togglePhoneOrientation() {
+  sound.unlock();
+  phoneLandscape = !phoneLandscape;
+  try { localStorage.setItem('mobimouse_landscape', phoneLandscape ? '1' : '0'); } catch {}
+  try {
+    if (phoneLandscape) {
+      if (screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock('landscape');
+      }
+    } else if (screen.orientation && screen.orientation.unlock) {
+      screen.orientation.unlock();
+    }
+  } catch {}
+  applyRotationUI();
+  haptic(14);
+}
+
+if (rotateTrigger) {
+  rotateTrigger.addEventListener('pointerdown', (e) => e.stopPropagation());
+  rotateTrigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePhoneOrientation();
+  });
+}
+window.addEventListener('resize', applyRotationUI);
+window.addEventListener('orientationchange', applyRotationUI);
+
+// ── Trackpad Surface (Full-Screen MacBook-Style Gestures) ──
 const activePointers = new Map();
 let tapStartTime = 0;
 let tapMoved = false;
+let tapTotalDist = 0;
 let maxPointersInGesture = 0;
+let lastSingleTapTs = 0;
+let lastSingleTapX = 0;
+let lastSingleTapY = 0;
+let tapDragCandidate = false;
+let tapDragging = false;
+
+const TRACKPAD_UI_IGNORE = '.button-cluster, .top-bar, .corner-btn, .volume-popover, .desk-actions, .connect-card, .settings-sheet';
 
 mouseView.addEventListener('pointerdown', (e) => {
   if (!authUnlocked) return;
   if (settings.tracking_mode === 'desk') {
-    if (!e.target.closest('.button-cluster, .top-bar, .corner-settings-btn, .corner-vol-btn, .volume-popover, .desk-actions, .connect-card, .settings-sheet') || isPalm(e)) {
+    if (!e.target.closest(TRACKPAD_UI_IGNORE) || isPalm(e)) {
       fusion.suppressMotion(160, true);
     }
     return;
   }
-  if (e.target.closest('.button-cluster, .top-bar, .corner-settings-btn, .corner-vol-btn, .volume-popover, .desk-actions, .connect-card, .settings-sheet')) {
-    return;
-  }
+  if (e.target.closest(TRACKPAD_UI_IGNORE)) return;
   if (isPalm(e)) return;
   sound.unlock();
   mouseView.setPointerCapture(e.pointerId);
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (activePointers.size === 1) {
-    tapStartTime = performance.now();
+    const now = performance.now();
+    tapStartTime = now;
     tapMoved = false;
+    tapTotalDist = 0;
     maxPointersInGesture = 1;
+    // Double-tap-and-drag: if a 2nd single-finger touch lands quickly near the last tap,
+    // dragging holds the left mouse button down to draw selection boxes or drag windows.
+    tapDragCandidate = (now - lastSingleTapTs) < 280 && Math.hypot(e.clientX - lastSingleTapX, e.clientY - lastSingleTapY) < 36;
+    tapDragging = false;
   } else {
+    tapDragCandidate = false;
+    if (tapDragging) {
+      tapDragging = false;
+      sendButton(0, 0);
+    }
     maxPointersInGesture = Math.max(maxPointersInGesture, activePointers.size);
   }
 });
@@ -1557,38 +1620,76 @@ mouseView.addEventListener('pointermove', (e) => {
   const prev = activePointers.get(e.pointerId);
   if (!prev || isPalm(e)) return;
 
-  const dx = e.clientX - prev.x;
-  const dy = e.clientY - prev.y;
+  let dx = e.clientX - prev.x;
+  let dy = e.clientY - prev.y;
   prev.x = e.clientX;
   prev.y = e.clientY;
-  if (Math.hypot(dx, dy) > 2.5) tapMoved = true;
+  const stepDist = Math.hypot(dx, dy);
+  tapTotalDist += stepDist;
+  if (tapTotalDist > 5) tapMoved = true;
+
+  // Map touch deltas cleanly when phone is in software 90-deg landscape mode.
+  if (isCssRotated()) {
+    const tmp = dx;
+    dx = dy;
+    dy = -tmp;
+  }
 
   if (activePointers.size === 2) {
-    const dir = settings.natural_scroll ? -1 : 1;
-    sendScroll((dy / 18) * settings.scroll_speed * dir);
+    if (tapTotalDist > 10) {
+      const dir = settings.natural_scroll ? -1 : 1;
+      sendScroll((dy / 16) * settings.scroll_speed * dir);
+    }
     return;
   }
 
   if (activePointers.size === 1) {
-    const speed = Math.hypot(dx, dy);
-    const accel = 1 + 0.07 * Math.min(speed, 14);
-    sendMove(dx * settings.sensitivity * accel, dy * settings.sensitivity * accel);
+    if (tapDragCandidate && !tapDragging && tapTotalDist > 6) {
+      tapDragging = true;
+      sendButton(0, 1);
+      haptic(10);
+    }
+    const accel = 1 + 0.075 * Math.min(stepDist, 16);
+    const sx = dx * settings.sensitivity * accel * (settings.invert_x ? -1 : 1);
+    const sy = dy * settings.sensitivity * accel * (settings.invert_y ? -1 : 1);
+    sendMove(sx, sy);
   }
 });
 
 function handleSurfaceEnd(e) {
   if (!activePointers.has(e.pointerId)) return;
   activePointers.delete(e.pointerId);
-  if (activePointers.size === 0 && !tapMoved && performance.now() - tapStartTime < 220) {
-    if (maxPointersInGesture === 1) {
+
+  if (activePointers.size === 0) {
+    if (tapDragging) {
+      tapDragging = false;
+      tapDragCandidate = false;
+      sendButton(0, 0);
+      sound.playClick(false);
+      return;
+    }
+
+    const elapsed = performance.now() - tapStartTime;
+    if (maxPointersInGesture === 1 && !tapMoved && elapsed < 240) {
       sendButton(0, 2);
       sound.playClick(true);
       haptic(10);
-    } else if (maxPointersInGesture === 2) {
+      if (tapDragCandidate) {
+        // Completed a crisp double-tap click; reset so a 3rd tap doesn't stick.
+        lastSingleTapTs = 0;
+      } else {
+        lastSingleTapTs = performance.now();
+        lastSingleTapX = e.clientX;
+        lastSingleTapY = e.clientY;
+      }
+    } else if (maxPointersInGesture === 2 && tapTotalDist < 18 && elapsed < 280) {
+      // Two-finger tap -> right-click context menu ("the box").
       sendButton(1, 2);
       sound.playClick(true);
       haptic(14);
+      lastSingleTapTs = 0;
     }
+    tapDragCandidate = false;
   }
 }
 
@@ -1792,7 +1893,11 @@ function onDeviceMotion(e) {
   if (res.active) {
     if (Math.abs(res.dx) > 0.01 || Math.abs(res.dy) > 0.01) {
       const scale = settings.sensitivity / 1.4;
-      sendMove(res.dx * scale, res.dy * scale);
+      if (isCssRotated()) {
+        sendMove(res.dy * scale, res.dx * scale);
+      } else {
+        sendMove(res.dx * scale, res.dy * scale);
+      }
       motionSentCount++;
     }
   }
@@ -2031,6 +2136,9 @@ function getKnobAngle(e) {
   return Math.atan2(e.clientY - cy, e.clientX - cx);
 }
 
+let volStepAccum = 0;
+const VOL_STEP_PCT = 6.25; // Matches macOS's exact 16-bar native Volume HUD
+
 volKnob.addEventListener('pointerdown', (e) => {
   if (volPtrId !== null || isPalm(e)) return;
   e.stopPropagation();
@@ -2039,6 +2147,7 @@ volKnob.addEventListener('pointerdown', (e) => {
   volKnob.setPointerCapture(e.pointerId);
   volLastAngle = getKnobAngle(e);
   lastTickVol = desktopVol;
+  volStepAccum = 0;
 });
 
 volKnob.addEventListener('pointermove', (e) => {
@@ -2050,29 +2159,34 @@ volKnob.addEventListener('pointermove', (e) => {
   volLastAngle = angle;
 
   const dDeg = (dRad * 180) / Math.PI;
+  const prevVol = desktopVol;
   const nextDeg = Math.max(MIN_KNOB_DEG, Math.min(MAX_KNOB_DEG, volKnobDeg + dDeg));
   const nextVol = Math.round(((nextDeg - MIN_KNOB_DEG) / (MAX_KNOB_DEG - MIN_KNOB_DEG)) * 100);
-  const up = nextVol > desktopVol;
+  const deltaPct = nextVol - prevVol;
 
   syncVolumeDial(nextVol, false);
 
-  if (Math.abs(nextVol - lastTickVol) >= 4) {
-    lastTickVol = nextVol;
-    sound.playVolumeDetent(up);
+  // Drive macOS native media keys (VolumeUp / VolumeDown) on every 1/16th detent:
+  // instant (<5 ms) response AND shows the native macOS Volume HUD overlay!
+  volStepAccum += deltaPct;
+  while (volStepAccum >= VOL_STEP_PCT) {
+    volStepAccum -= VOL_STEP_PCT;
+    sendVolume(1);
+    sound.playVolumeDetent(true);
     haptic(6);
   }
-
-  const now = performance.now();
-  if (now - lastVolSendTs >= 45) {
-    lastVolSendTs = now;
-    sendVolumeSet(nextVol);
+  while (volStepAccum <= -VOL_STEP_PCT) {
+    volStepAccum += VOL_STEP_PCT;
+    sendVolume(-1);
+    sound.playVolumeDetent(false);
+    haptic(6);
   }
 });
 
 const releaseVolKnob = (e) => {
   if (volPtrId !== e.pointerId) return;
   volPtrId = null;
-  sendVolumeSet(desktopVol);
+  volStepAccum = 0;
 };
 volKnob.addEventListener('pointerup', releaseVolKnob);
 volKnob.addEventListener('pointercancel', releaseVolKnob);
@@ -2122,7 +2236,12 @@ function applySettingsToUI() {
       sensorLiveDebug.textContent = 'Waiting for motion sensors...';
     }
   }
+  mouseView.dataset.mode = settings.tracking_mode === 'trackpad' ? 'trackpad' : 'desk';
+  applyRotationUI();
   deskActions.classList.toggle('hidden', settings.tracking_mode !== 'desk' || !authUnlocked);
+  if (trackpadHint) {
+    trackpadHint.classList.toggle('hidden', settings.tracking_mode !== 'trackpad' || !authUnlocked);
+  }
   if (calibrateBtn) {
     calibrateBtn.classList.toggle('hidden', settings.tracking_mode === 'desk' && motionEventCount === 0);
   }

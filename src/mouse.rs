@@ -309,15 +309,27 @@ fn log_mouse_error(what: &str, err: &str) {
     }
 }
 
-fn broadcast_volume_state(broadcast_tx: &tokio::sync::broadcast::Sender<String>) {
-    let (vol, muted) = get_system_volume();
-    let msg = serde_json::json!({
-        "type": "volume_state",
-        "volume": vol,
-        "muted": muted,
-    })
-    .to_string();
-    let _ = broadcast_tx.send(msg);
+/// Schedule a debounced, non-blocking read of the OS volume state so rapid
+/// volume ticks never stall the mouse/input thread behind `osascript`.
+fn schedule_volume_sync(broadcast_tx: &tokio::sync::broadcast::Sender<String>) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let ticket = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let tx = broadcast_tx.clone();
+    thread::spawn(move || {
+        thread::sleep(std::time::Duration::from_millis(180));
+        if SEQ.load(Ordering::SeqCst) != ticket {
+            return;
+        }
+        let (vol, muted) = get_system_volume();
+        let msg = serde_json::json!({
+            "type": "volume_state",
+            "volume": vol,
+            "muted": muted,
+        })
+        .to_string();
+        let _ = tx.send(msg);
+    });
 }
 
 fn apply_volume_set(
@@ -335,7 +347,7 @@ fn apply_volume_set(
     {
         let _ = (enigo, clamped);
     }
-    broadcast_volume_state(broadcast_tx);
+    schedule_volume_sync(broadcast_tx);
 }
 
 fn handle_non_move(
@@ -375,22 +387,16 @@ fn handle_non_move(
             if let Err(e) = enigo.key(key, Direction::Click) {
                 log_mouse_error("volume", &e.to_string());
             }
-            broadcast_volume_state(broadcast_tx);
+            schedule_volume_sync(broadcast_tx);
         }
         MouseCommand::VolumeSet(pct) => {
             apply_volume_set(enigo, pct, broadcast_tx);
         }
         MouseCommand::VolumeMute => {
-            #[cfg(target_os = "macos")]
-            {
-                let _ = enigo;
-                toggle_system_mute();
+            if let Err(e) = enigo.key(Key::VolumeMute, Direction::Click) {
+                log_mouse_error("mute", &e.to_string());
             }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = enigo.key(Key::VolumeMute, Direction::Click);
-            }
-            broadcast_volume_state(broadcast_tx);
+            schedule_volume_sync(broadcast_tx);
         }
         MouseCommand::MoveRel(_, _) => {}
     }

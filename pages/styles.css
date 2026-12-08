@@ -1122,6 +1122,12 @@ html[data-view="mouse"][data-phone-theme="light"] body {
 
 .corner-settings-btn { right: 12px; }
 .corner-vol-btn { right: 52px; }
+.corner-rot-btn { right: 92px; border: 1.5px solid var(--m-border); }
+.corner-rot-btn.active {
+  border-color: var(--accent);
+  color: var(--m-text);
+  background: var(--accent-dim);
+}
 
 .hold-ring {
   position: absolute;
@@ -1445,8 +1451,52 @@ html[data-view="mouse"][data-phone-theme="light"] body {
 }
 
 .mouse-view[data-deck="hidden"] #gameModeBtn,
-.mouse-view[data-deck="hidden"] #volumeTrigger {
+.mouse-view[data-deck="hidden"] #volumeTrigger,
+.mouse-view[data-deck="hidden"] #rotateTrigger,
+.mouse-view[data-deck="hidden"] .trackpad-hint {
   display: none;
+}
+
+/* Full-screen trackpad mode: hide mouse buttons completely so the whole phone is a touch surface. */
+.mouse-view[data-mode="trackpad"] .mouse-deck-wrap {
+  display: none;
+}
+
+.mouse-view[data-mode="trackpad"] .surface-center-info {
+  margin-top: auto;
+  padding-bottom: max(18px, env(safe-area-inset-bottom));
+}
+
+.trackpad-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--m-muted);
+  opacity: 0.72;
+  max-width: 340px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Software 90-deg horizontal mode (works even when the phone's OS rotation lock is on). */
+.mouse-view[data-rot="landscape-css"] {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 100dvh;
+  height: 100dvw;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+}
+
+.mouse-view[data-rot="landscape-css"] .top-bar,
+.mouse-view[data-rot="landscape-css"] .corner-btn,
+.mouse-view[data-rot="landscape-css"] .volume-popover {
+  position: absolute;
+}
+
+.mouse-view[data-rot="landscape-css"] .button-cluster {
+  height: min(58%, 220px);
 }
 
 .connect-card {

@@ -282,7 +282,14 @@
       </button>
     </div>
 
-    <!-- Top-Right Corner Volume & Settings Buttons (Hold-guarded) -->
+    <!-- Top-Right Corner Rotate, Volume & Settings Buttons -->
+    <button type="button" class="corner-btn corner-rot-btn" id="rotateTrigger" aria-label="Rotate screen horizontal or vertical" title="Rotate horizontal / vertical">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+        <polyline points="21 3 21 9 15 9"/>
+      </svg>
+    </button>
+
     <button type="button" class="corner-btn corner-vol-btn" id="volumeTrigger" aria-label="Volume (Hold to open)">
       <svg class="hold-ring" viewBox="0 0 34 34">
         <circle class="hold-ring-bg" cx="17" cy="17" r="15" />
@@ -380,6 +387,8 @@
           </div>
         </div>
       </div>
+
+      <p class="trackpad-hint hidden" id="trackpadHint">Tap: click &middot; 2-finger tap: right-click &middot; Double-tap &amp; drag: select &middot; 2-finger slide: scroll</p>
     </div>
 
     <!-- Passcode dialog. Lives outside the button deck so typing never
