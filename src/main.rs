@@ -107,6 +107,7 @@ struct ServerInfo {
     os: &'static str,
     accessibility_ok: bool,
     ax_trusted: bool,
+    restarting: bool,
 }
 
 #[derive(Deserialize)]
@@ -470,8 +471,92 @@ fn current_lan_ip(state: &AppState) -> String {
         .unwrap_or_else(|| "127.0.0.1".to_string())
 }
 
+/// macOS caches `CGPreflightPostEventAccess()` at process startup, so if the
+/// user switches Accessibility on while MobiMouse is already open, `ax_trusted`
+/// turns true immediately while `accessibility_ok` stays false until relaunch.
+/// This waits for the current process to exit and cleanly reopens the `.app`.
+fn trigger_access_relaunch() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::{Command, Stdio};
+        use std::sync::atomic::{AtomicBool, Ordering as AOrd};
+
+        if std::env::args().any(|a| a == "--restarted-for-access") {
+            return false;
+        }
+        static RESTARTING: AtomicBool = AtomicBool::new(false);
+        if !RESTARTING.swap(true, AOrd::SeqCst) {
+            eprintln!("[mouse] Accessibility is on but this process predates the grant; restarting once");
+            let pid = std::process::id();
+            let no_open = std::env::args().any(|a| a == "--no-open" || a == "--headless");
+            let exe = std::env::current_exe().ok();
+            let app_bundle = exe.as_ref().and_then(|p| {
+                let b = p.parent()?.parent()?.parent()?;
+                if b.extension().and_then(|s| s.to_str()) == Some("app") {
+                    Some(b.to_path_buf())
+                } else {
+                    None
+                }
+            });
+
+            std::thread::spawn(move || {
+                if !no_open {
+                    if let Some(app) = app_bundle {
+                        let _ = Command::new("/bin/sh")
+                            .arg("-c")
+                            .arg(r#"p="$1"; app="$2"; while kill -0 "$p" 2>/dev/null; do sleep 0.1; done; open -n "$app" --args --restarted-for-access"#)
+                            .arg("_")
+                            .arg(pid.to_string())
+                            .arg(app)
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn();
+                    } else if let Some(bin) = exe {
+                        let _ = Command::new("/bin/sh")
+                            .arg("-c")
+                            .arg(r#"p="$1"; bin="$2"; while kill -0 "$p" 2>/dev/null; do sleep 0.1; done; exec "$bin" --restarted-for-access"#)
+                            .arg("_")
+                            .arg(pid.to_string())
+                            .arg(bin)
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn();
+                    }
+                } else if let Some(bin) = exe {
+                    let _ = Command::new("/bin/sh")
+                        .arg("-c")
+                        .arg(r#"p="$1"; bin="$2"; while kill -0 "$p" 2>/dev/null; do sleep 0.1; done; exec "$bin" --no-open --restarted-for-access"#)
+                        .arg("_")
+                        .arg(pid.to_string())
+                        .arg(bin)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                std::process::exit(0);
+            });
+        }
+        return true;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 async fn api_info(State(state): State<AppState>) -> Json<ServerInfo> {
     let ip_str = current_lan_ip(&state);
+    let post = macos_access_granted();
+    let ax = macos_ax_trusted();
+    let restarting = if !post && ax {
+        trigger_access_relaunch()
+    } else {
+        false
+    };
     Json(ServerInfo {
         lan_ip: ip_str.clone(),
         http_port: HTTP_PORT,
@@ -481,8 +566,9 @@ async fn api_info(State(state): State<AppState>) -> Json<ServerInfo> {
         https_url: format!("https://{ip_str}:{HTTPS_PORT}"),
         connected_phones: state.connected_phones.load(Ordering::Relaxed),
         os: std::env::consts::OS,
-        accessibility_ok: macos_access_granted(),
-        ax_trusted: macos_ax_trusted(),
+        accessibility_ok: post,
+        ax_trusted: ax,
+        restarting,
     })
 }
 
@@ -498,23 +584,17 @@ async fn api_selftest(
     }
     let post = macos_access_granted();
     let ax = macos_ax_trusted();
-    if !post && ax {
-        use std::sync::atomic::{AtomicBool, Ordering as AOrd};
-        static RESTARTING: AtomicBool = AtomicBool::new(false);
-        if !RESTARTING.swap(true, AOrd::SeqCst) {
-            eprintln!("[mouse] Accessibility is on but this process predates the grant; restarting once");
-            std::thread::spawn(|| {
-                std::thread::sleep(std::time::Duration::from_millis(400));
-                std::process::exit(0);
-            });
-        }
-    }
+    let restarting = if !post && ax {
+        trigger_access_relaunch()
+    } else {
+        false
+    };
     let _ = state.mouse_tx.send(MouseCommand::MoveRel(80.0, 0.0));
     Json(serde_json::json!({
         "ok": true,
         "accessibility_ok": post,
         "ax_trusted": ax,
-        "restarting": !post && ax,
+        "restarting": restarting,
     }))
     .into_response()
 }
@@ -530,9 +610,20 @@ async fn api_access(
     }
     let granted = request_macos_access();
     if !granted {
+        if macos_ax_trusted() {
+            let restarting = trigger_access_relaunch();
+            return Json(serde_json::json!({
+                "ok": true,
+                "accessibility_ok": false,
+                "ax_trusted": true,
+                "restarting": restarting,
+            }))
+            .into_response();
+        }
         open_macos_access_settings();
     }
-    Json(serde_json::json!({ "ok": true, "accessibility_ok": granted })).into_response()
+    Json(serde_json::json!({ "ok": true, "accessibility_ok": granted, "restarting": false }))
+        .into_response()
 }
 
 async fn api_pin(State(state): State<AppState>, Query(q): Query<TokenQuery>) -> Response {

@@ -57,18 +57,80 @@ if [ "$OS" = "Darwin" ]; then
 EOF
   # Remember how the previous copy was signed before we replace it.
   OLD_DR="$(codesign -d -r- "$APP_DIR" 2>/dev/null | tail -n 1)"
-  # Sign with an identifier-based requirement instead of a build hash. Ad-hoc
-  # signatures change with every compile, which made macOS forget the
-  # Accessibility permission after each update; this keeps it stable.
-  codesign --force --deep --sign - --identifier com.mobimouse.receiver \
-    --requirements '=designated => identifier "com.mobimouse.receiver"' "$APP_DIR" 2>/dev/null \
-    || codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
-  # Only clear the old TCC record when upgrading from a build that used the
-  # per-build hash, so existing users do not have to allow again.
-  if [ "$OLD_DR" != 'designated => identifier "com.mobimouse.receiver"' ]; then
-    tccutil reset Accessibility com.mobimouse.receiver >/dev/null 2>&1 || true
-    tccutil reset PostEvent com.mobimouse.receiver >/dev/null 2>&1 || true
+  # Sign with a *stable* local identity, not an ad-hoc signature.
+  #
+  # macOS remembers Accessibility per code signature. Ad-hoc signatures change
+  # on every build, so every update forced users to allow MobiMouse again. A
+  # self-signed certificate gives a fixed designated requirement (bundle id +
+  # certificate), so a single approval survives updates. The certificate never
+  # leaves this Mac and is only trusted by the copy of MobiMouse it signs.
+  SIGN_DIR="$HOME/.mobimouse-signing"
+  SIGN_KEYCHAIN="$HOME/Library/Keychains/mobimouse-signing.keychain-db"
+  SIGN_ID="MobiMouse Local Signing"
+  SIGN_PASS="mobimouse-local"
+
+  if ! security find-identity -p codesigning "$SIGN_KEYCHAIN" 2>/dev/null | grep -q "$SIGN_ID"; then
+    echo "Creating a local signing identity (one time only)..."
+    mkdir -p "$SIGN_DIR"
+    cat > "$SIGN_DIR/mm.cnf" << 'CNF'
+[req]
+distinguished_name = dn
+x509_extensions = v3
+prompt = no
+[dn]
+CN = MobiMouse Local Signing
+[v3]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+subjectKeyIdentifier = hash
+CNF
+    openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
+      -keyout "$SIGN_DIR/key.pem" -out "$SIGN_DIR/cert.pem" \
+      -config "$SIGN_DIR/mm.cnf" >/dev/null 2>&1
+    # libressl (stock macOS) and openssl need different PKCS#12 flags.
+    openssl pkcs12 -export -legacy -inkey "$SIGN_DIR/key.pem" -in "$SIGN_DIR/cert.pem" \
+      -out "$SIGN_DIR/id.p12" -passout pass:"$SIGN_PASS" -name "$SIGN_ID" >/dev/null 2>&1 \
+    || openssl pkcs12 -export -inkey "$SIGN_DIR/key.pem" -in "$SIGN_DIR/cert.pem" \
+      -out "$SIGN_DIR/id.p12" -passout pass:"$SIGN_PASS" -name "$SIGN_ID" \
+      -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 >/dev/null 2>&1
+    security create-keychain -p "$SIGN_PASS" "$SIGN_KEYCHAIN" >/dev/null 2>&1 || true
+    security set-keychain-settings "$SIGN_KEYCHAIN" >/dev/null 2>&1 || true
+    security unlock-keychain -p "$SIGN_PASS" "$SIGN_KEYCHAIN" >/dev/null 2>&1 || true
+    security import "$SIGN_DIR/id.p12" -k "$SIGN_KEYCHAIN" -P "$SIGN_PASS" \
+      -T /usr/bin/codesign -A >/dev/null 2>&1 || true
+    security set-key-partition-list -S apple-tool:,apple: -s -k "$SIGN_PASS" \
+      "$SIGN_KEYCHAIN" >/dev/null 2>&1 || true
+    # Append our keychain to the user search list without breaking paths with spaces.
+    set --
+    while IFS= read -r kc_line; do
+      kc_line="$(printf '%s' "$kc_line" | sed 's/^[[:space:]]*"\{0,1\}//; s/"\{0,1\}[[:space:]]*$//')"
+      [ -n "$kc_line" ] && set -- "$@" "$kc_line"
+    done <<EOF_KC
+$(security list-keychains -d user 2>/dev/null)
+EOF_KC
+    security list-keychains -d user -s "$@" "$SIGN_KEYCHAIN" >/dev/null 2>&1 || true
+    rm -f "$SIGN_DIR/key.pem" "$SIGN_DIR/id.p12"
   fi
+
+  if security find-identity -p codesigning "$SIGN_KEYCHAIN" 2>/dev/null | grep -q "$SIGN_ID"; then
+    security unlock-keychain -p "$SIGN_PASS" "$SIGN_KEYCHAIN" >/dev/null 2>&1 || true
+    codesign --force --deep --sign "$SIGN_ID" --keychain "$SIGN_KEYCHAIN" \
+      --identifier com.mobimouse.receiver "$APP_DIR" >/dev/null 2>&1 \
+      || codesign --force --deep --sign - --identifier com.mobimouse.receiver "$APP_DIR" 2>/dev/null || true
+  else
+    codesign --force --deep --sign - --identifier com.mobimouse.receiver "$APP_DIR" 2>/dev/null || true
+  fi
+
+  # Only clear the old TCC record when upgrading from a build that used the
+  # per-build ad-hoc signature, so existing users do not have to allow again.
+  case "$OLD_DR" in
+    *"certificate leaf"*) ;;
+    *)
+      tccutil reset Accessibility com.mobimouse.receiver >/dev/null 2>&1 || true
+      tccutil reset PostEvent com.mobimouse.receiver >/dev/null 2>&1 || true
+      ;;
+  esac
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" 2>/dev/null || true
   touch "$APP_DIR"
   mdimport "$APP_DIR" 2>/dev/null || true

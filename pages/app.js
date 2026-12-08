@@ -307,34 +307,45 @@ function updateHomePermBanner(info) {
   const localToken = typeof window.__LOCAL_TOKEN__ === 'string' ? window.__LOCAL_TOKEN__ : '';
   if (localToken && homePermBanner && !isMobile) {
     let homePermPoll = null;
+    const stopPermPoll = () => {
+      if (homePermPoll) {
+        clearInterval(homePermPoll);
+        homePermPoll = null;
+      }
+    };
+    const startPermPoll = () => {
+      if (homePermPoll) return;
+      homePermPoll = setInterval(checkLocalPerm, 2000);
+    };
+    const handlePermInfo = (d) => {
+      if (!d) return;
+      updateHomePermBanner(d);
+      if (d.restarting) {
+        stopPermPoll();
+        if (homeTestMsg) homeTestMsg.textContent = 'Permission detected, refreshing MobiMouse cleanly...';
+        setTimeout(() => location.reload(), 1800);
+        return;
+      }
+      if (d.os === 'macos' && d.accessibility_ok === false) {
+        startPermPoll();
+      } else {
+        stopPermPoll();
+      }
+    };
     const checkLocalPerm = () => {
       fetch('/api/info', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (!d) return;
-          updateHomePermBanner(d);
-          if (d.accessibility_ok && homePermPoll) {
-            clearInterval(homePermPoll);
-            homePermPoll = null;
-          }
-        })
+        .then(handlePermInfo)
         .catch(() => {});
     };
     checkLocalPerm();
     if (homePermBtn) {
       homePermBtn.addEventListener('click', () => {
-        fetch(`/api/access?s=${encodeURIComponent(localToken)}`, { method: 'POST' }).catch(() => {});
-        if (!homePermPoll) {
-          let tries = 0;
-          homePermPoll = setInterval(() => {
-            tries++;
-            checkLocalPerm();
-            if (tries > 24 && homePermPoll) {
-              clearInterval(homePermPoll);
-              homePermPoll = null;
-            }
-          }, 2000);
-        }
+        fetch(`/api/access?s=${encodeURIComponent(localToken)}`, { method: 'POST' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then(handlePermInfo)
+          .catch(() => {});
+        startPermPoll();
       });
     }
     if (homeTestBtn) {
@@ -346,7 +357,7 @@ function updateHomePermBanner(info) {
           updateHomePermBanner(d);
           if (d.restarting) {
             homeTestMsg.textContent = 'Permission detected, refreshing MobiMouse cleanly...';
-            setTimeout(() => location.reload(), 2500);
+            setTimeout(() => location.reload(), 1800);
           } else if (d.accessibility_ok) {
             homeTestMsg.textContent = 'Sent a small test move to the right.';
           } else {
@@ -421,7 +432,16 @@ async function openDesktopQrModal() {
       const modalPermBtn = document.getElementById('modalPermBtn');
       if (modalPermBtn) {
         modalPermBtn.addEventListener('click', () => {
-          fetch(`/api/access?s=${encodeURIComponent(localToken)}`, { method: 'POST' }).catch(() => {});
+          fetch(`/api/access?s=${encodeURIComponent(localToken)}`, { method: 'POST' })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+              if (d && d.restarting) {
+                const msg = document.getElementById('modalTestMsg');
+                if (msg) msg.textContent = 'Permission detected, refreshing MobiMouse cleanly...';
+                setTimeout(() => location.reload(), 1800);
+              }
+            })
+            .catch(() => {});
         });
       }
 
@@ -438,7 +458,7 @@ async function openDesktopQrModal() {
             updateHomePermBanner(d);
             if (d.restarting) {
               msg.textContent = 'Permission detected, refreshing MobiMouse cleanly...';
-              setTimeout(() => location.reload(), 2500);
+              setTimeout(() => location.reload(), 1800);
             } else if (d.accessibility_ok) {
               msg.textContent = 'Sent a small cursor jump to the right.';
             } else {
@@ -455,6 +475,13 @@ async function openDesktopQrModal() {
         try {
           const r = await fetch('/api/info', { cache: 'no-store' });
           const d = await r.json();
+          if (d.restarting) {
+            clearInterval(pollModal);
+            const msg = document.getElementById('modalTestMsg');
+            if (msg) msg.textContent = 'Permission detected, refreshing MobiMouse cleanly...';
+            setTimeout(() => location.reload(), 1800);
+            return;
+          }
           const b = document.getElementById('modalConnBanner');
           const discBtn = document.getElementById('modalDisconnectBtn');
           const pb = document.getElementById('modalPermBanner');
@@ -1804,7 +1831,9 @@ calibrateBtn.addEventListener('click', async () => {
     desk_threshold_acc: Number(res.accThreshold.toFixed(3)),
     desk_threshold_rot: Number(res.rotThreshold.toFixed(3)),
   });
-  calibrateBtn.textContent = 'Calibrated! Tap to Re-Calibrate';
+  calibrateBtn.textContent = res.ok === false
+    ? 'Moved too much · Tap to retry'
+    : 'Calibrated! Tap to Re-Calibrate';
   calibrateBtn.classList.remove('calibrating');
   haptic(20);
 });
