@@ -36,6 +36,9 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="modulepreload" href="/app.js" />
+  <link rel="modulepreload" href="/desk-fusion.js" />
+  <link rel="modulepreload" href="/sound.js" />
 </head>
 <body>
   <!-- 1. DESKTOP HOMEPAGE & SETUP GUIDE (Light Mode Default) -->
@@ -388,7 +391,7 @@
         </div>
       </div>
 
-      <p class="trackpad-hint hidden" id="trackpadHint">Tap: click &middot; 2-finger tap: right-click &middot; Double-tap &amp; drag: select &middot; 2-finger slide: scroll</p>
+      <p class="trackpad-hint hidden" id="trackpadHint">Tap: click &middot; 2-finger tap: right-click &middot; Double-tap &amp; drag: select &middot; 2-finger slide: scroll <button type="button" id="typeOpenBtn" class="type-open-btn">Keyboard</button></p>
     </div>
 
     <!-- Passcode dialog. Lives outside the button deck so typing never
@@ -408,6 +411,15 @@
       </div>
     </div>
   </main>
+
+  <!-- Trackpad typing bar: opens only when a text box on the Mac is focused. -->
+  <div id="typeBar" class="type-bar hidden" role="group" aria-label="Type on your Mac">
+    <span class="type-bar-label" aria-hidden="true">To Mac</span>
+    <input id="typeSink" class="type-sink" type="text" autocomplete="off" autocapitalize="sentences" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="Type on your Mac…" aria-label="Type on your Mac" />
+    <button type="button" id="typeCloseBtn" class="type-close-btn" aria-label="Hide keyboard">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+  </div>
 
   <!-- Fullscreen In-App QR Scanner Overlay -->
   <div id="qrCamWrap" class="qr-fullscreen hidden" aria-label="QR Code Scanner">
@@ -433,7 +445,7 @@
       </div>
       <div class="sheet-head-right">
         <button type="button" class="btn-text-quiet" id="switchViewBtn">Setup guide</button>
-        <button type="button" class="btn btn-accent btn-sm" id="closeSettingsBtn">Done</button>
+        <button type="button" class="btn btn-accent btn-sm" id="closeSettingsBtn">Apply</button>
       </div>
     </div>
 

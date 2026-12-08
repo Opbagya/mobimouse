@@ -2,7 +2,7 @@ use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Se
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum MouseCommand {
     MoveRel(f32, f32),
     Button(MouseBtn, bool), // true = press, false = release
@@ -11,6 +11,16 @@ pub enum MouseCommand {
     VolumeStep(i8), // +1 = up, -1 = down
     VolumeSet(u8),  // 0..=100
     VolumeMute,
+    TypeText(String),
+    KeyTap(SpecialKey),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum SpecialKey {
+    Backspace,
+    Enter,
+    Tab,
+    Escape,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -48,6 +58,12 @@ mod macos_access {
     extern "C" {
         fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
         fn AXIsProcessTrusted() -> bool;
+        fn AXUIElementCreateSystemWide() -> *const c_void;
+        fn AXUIElementCopyAttributeValue(
+            element: *const c_void,
+            attribute: *const c_void,
+            value: *mut *const c_void,
+        ) -> i32;
     }
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
@@ -63,6 +79,16 @@ mod macos_access {
             c_str: *const i8,
             encoding: u32,
         ) -> *const c_void;
+        fn CFStringGetCString(
+            the_string: *const c_void,
+            buffer: *mut i8,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> bool;
+        fn CFGetTypeID(cf: *const c_void) -> usize;
+        fn CFStringGetTypeID() -> usize;
+        fn CFBooleanGetTypeID() -> usize;
+        fn CFBooleanGetValue(boolean: *const c_void) -> bool;
         fn CFDictionaryCreate(
             allocator: *const c_void,
             keys: *const *const c_void,
@@ -72,6 +98,78 @@ mod macos_access {
             value_callbacks: *const c_void,
         ) -> *const c_void;
         fn CFRelease(cf: *const c_void);
+    }
+
+    /// Check whether the currently focused macOS UI element is a text input
+    /// (text field, text area, search box, combo box, or editable web field).
+    pub fn focused_is_text_input() -> bool {
+        unsafe {
+            if !AXIsProcessTrusted() {
+                return false;
+            }
+            let sys = AXUIElementCreateSystemWide();
+            if sys.is_null() {
+                return false;
+            }
+            let attr_focused = CFStringCreateWithCString(
+                std::ptr::null(),
+                b"AXFocusedUIElement\0".as_ptr() as *const i8,
+                0x08000100,
+            );
+            let mut elem: *const c_void = std::ptr::null();
+            let err = AXUIElementCopyAttributeValue(sys, attr_focused, &mut elem);
+            CFRelease(attr_focused);
+            CFRelease(sys);
+            if err != 0 || elem.is_null() {
+                return false;
+            }
+
+            let mut is_text = false;
+
+            let attr_role = CFStringCreateWithCString(
+                std::ptr::null(),
+                b"AXRole\0".as_ptr() as *const i8,
+                0x08000100,
+            );
+            let mut role_val: *const c_void = std::ptr::null();
+            if AXUIElementCopyAttributeValue(elem, attr_role, &mut role_val) == 0 && !role_val.is_null() {
+                if CFGetTypeID(role_val) == CFStringGetTypeID() {
+                    let mut buf = [0i8; 64];
+                    if CFStringGetCString(role_val, buf.as_mut_ptr(), buf.len() as isize, 0x08000100) {
+                        let cstr = std::ffi::CStr::from_ptr(buf.as_ptr());
+                        if let Ok(role) = cstr.to_str() {
+                            if matches!(
+                                role,
+                                "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField"
+                            ) {
+                                is_text = true;
+                            }
+                        }
+                    }
+                }
+                CFRelease(role_val);
+            }
+            CFRelease(attr_role);
+
+            if !is_text {
+                let attr_edit = CFStringCreateWithCString(
+                    std::ptr::null(),
+                    b"AXEditable\0".as_ptr() as *const i8,
+                    0x08000100,
+                );
+                let mut edit_val: *const c_void = std::ptr::null();
+                if AXUIElementCopyAttributeValue(elem, attr_edit, &mut edit_val) == 0 && !edit_val.is_null() {
+                    if CFGetTypeID(edit_val) == CFBooleanGetTypeID() && CFBooleanGetValue(edit_val) {
+                        is_text = true;
+                    }
+                    CFRelease(edit_val);
+                }
+                CFRelease(attr_edit);
+            }
+
+            CFRelease(elem);
+            is_text
+        }
     }
 
     /// Is MobiMouse already allowed to move the cursor? Never shows UI.
@@ -208,13 +306,22 @@ fn set_system_volume(pct: u8) {
 }
 
 #[cfg(target_os = "macos")]
-fn toggle_system_mute() {
-    let (_, muted) = get_system_volume();
-    let next = if muted { "false" } else { "true" };
-    let _ = std::process::Command::new("osascript")
-        .args(["-e", &format!("set volume output muted {next}")])
-        .status();
+fn schedule_text_focus_check(broadcast_tx: &tokio::sync::broadcast::Sender<String>) {
+    let tx = broadcast_tx.clone();
+    thread::spawn(move || {
+        thread::sleep(std::time::Duration::from_millis(60));
+        let focused = macos_access::focused_is_text_input();
+        let msg = serde_json::json!({
+            "type": "text_focus",
+            "focused": focused,
+        })
+        .to_string();
+        let _ = tx.send(msg);
+    });
 }
+
+#[cfg(not(target_os = "macos"))]
+fn schedule_text_focus_check(_broadcast_tx: &tokio::sync::broadcast::Sender<String>) {}
 
 pub fn spawn_mouse_thread(broadcast_tx: tokio::sync::broadcast::Sender<String>) -> Sender<MouseCommand> {
     let (tx, rx) = mpsc::channel::<MouseCommand>();
@@ -366,10 +473,34 @@ fn handle_non_move(
             if let Err(e) = enigo.button(btn.to_enigo(), dir) {
                 log_mouse_error("button", &e.to_string());
             }
+            if matches!(btn, MouseBtn::Left) && !down {
+                schedule_text_focus_check(broadcast_tx);
+            }
         }
         MouseCommand::Click(btn) => {
             if let Err(e) = enigo.button(btn.to_enigo(), Direction::Click) {
                 log_mouse_error("click", &e.to_string());
+            }
+            if matches!(btn, MouseBtn::Left) {
+                schedule_text_focus_check(broadcast_tx);
+            }
+        }
+        MouseCommand::TypeText(text) => {
+            if !text.is_empty() {
+                if let Err(e) = enigo.text(&text) {
+                    log_mouse_error("type", &e.to_string());
+                }
+            }
+        }
+        MouseCommand::KeyTap(k) => {
+            let key = match k {
+                SpecialKey::Backspace => Key::Backspace,
+                SpecialKey::Enter => Key::Return,
+                SpecialKey::Tab => Key::Tab,
+                SpecialKey::Escape => Key::Escape,
+            };
+            if let Err(e) = enigo.key(key, Direction::Click) {
+                log_mouse_error("key", &e.to_string());
             }
         }
         MouseCommand::Scroll(delta) => {

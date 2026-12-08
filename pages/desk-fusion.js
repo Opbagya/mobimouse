@@ -35,9 +35,10 @@ class AxisTracker {
     this.streakSign = 0;
     this.pendingA = 0;
     this.smoothV = 0;
+    this.brakeFrames = 0;
   }
 
-  step(a, dt, startThr, quietFloor) {
+  step(a, dt, startThr, quietFloor, allowStart = true) {
     // Post-brake undershoot absorber: while acceleration remains in the opposing
     // braking direction (-brakeDir), absorb it as the tail of the stop/OS filter
     // instead of letting it reverse the cursor backward.
@@ -71,6 +72,12 @@ class AxisTracker {
     }
 
     if (this.moveSign === 0) {
+      // Cross-axis guard: a slide along one axis often leaks a little
+      // acceleration into the other. Do not let that minor component START a
+      // move of its own, otherwise a straight up/down slide drags the pointer
+      // sideways ("attracted to the side"). Genuine diagonals are near 45 deg
+      // and pass both dominance tests.
+      if (!allowStart) return 0;
       const absA = Math.abs(a);
       const sgn = Math.sign(a);
       if (absA >= Math.max(0.55, startThr * 3.5)) {
@@ -108,10 +115,12 @@ class AxisTracker {
       }
     }
 
-    // Fast rest cutoff: quantized 0.0 (below quietFloor) for ~65 ms means stopped.
-    if (Math.abs(a) <= quietFloor) {
+    // Fast rest cutoff: quantized 0.0 or single-quantum ±0.1 noise for ~36 ms
+    // means the phone stopped — snap immediately so the cursor doesn't glide.
+    const restFloor = Math.max(quietFloor, 0.11);
+    if (Math.abs(a) <= restFloor) {
       this.zeroTime += dt;
-      if (this.zeroTime >= 0.065) {
+      if (this.zeroTime >= 0.036) {
         this.reset();
         return 0;
       }
@@ -119,11 +128,33 @@ class AxisTracker {
       this.zeroTime = 0;
     }
 
-    // Trapezoidal velocity integration with light friction.
-    const dv = 0.5 * (this.prevA + a) * dt;
-    this.prevA = a;
-    const coasting = Math.abs(a) < startThr * 0.6;
-    const damp = Math.exp(-dt / (coasting ? 0.22 : 0.90));
+    // Brake onset: once the push is over, the OS reports the deceleration as an
+    // opposite-sign pulse. Chop most of the built-up speed on the first clear
+    // counter-push so the pointer settles with the phone instead of gliding on.
+    //
+    // The counter-push must be sizable compared with the push we are braking
+    // from: a desk slide shakes the sensor by ±0.2 m/s^2 constantly, and treating
+    // those single-frame wobbles as brakes chopped every vertical gesture to a
+    // few pixels. Requiring ~half the peak keeps real stops crisp while leaving
+    // gentle up/down slides intact.
+    if (this.moveSign !== 0 && a * this.moveSign < -quietFloor) {
+      this.brakeFrames++;
+      if (this.brakeFrames === 1 && Math.abs(a) >= Math.max(0.30, this.peakA * 0.55)) {
+        this.v *= 0.30;
+      }
+    } else {
+      this.brakeFrames = 0;
+    }
+
+    // Trapezoidal velocity integration with crisp braking & short coast decay
+    // so stopping the phone stops the cursor right away instead of sliding on ice.
+    const braking = a * this.moveSign < -quietFloor;
+    const coasting = Math.abs(a) <= restFloor;
+    const effA = braking ? a * 1.15 : a;
+    const dv = 0.5 * (this.prevA + effA) * dt;
+    this.prevA = effA;
+    const dampTau = coasting ? 0.055 : braking ? 0.16 : 0.55;
+    const damp = Math.exp(-dt / dampTau);
     const nextV = this.v * damp + dv;
 
     // Track peak push acceleration along moveSign so brake-tail absorber knows
@@ -137,7 +168,7 @@ class AxisTracker {
     if (this.peakV > 0.008 && nextV * this.moveSign <= 0) {
       this.brakeDir = this.moveSign;
       this.brakePeakA = this.peakA;
-      this.brakeTime = 0.24;
+      this.brakeTime = 0.25;
       this.v = 0;
       this.prevA = 0;
       this.moveSign = 0;
@@ -151,9 +182,9 @@ class AxisTracker {
     this.v = Math.max(-2.5, Math.min(2.5, nextV));
     if (Math.abs(this.v) > this.peakV) this.peakV = Math.abs(this.v);
 
-    // Low-lag velocity smoothing (~22 ms time constant) removes quantization steps
-    // without making the cursor feel heavy.
-    const alpha = 1 - Math.exp(-dt / 0.022);
+    // Snappy low-lag velocity smoothing (~16 ms time constant) removes quantization
+    // steps while letting stops feel immediate.
+    const alpha = 1 - Math.exp(-dt / 0.016);
     this.smoothV += (this.v - this.smoothV) * alpha;
     return this.smoothV;
   }
@@ -603,8 +634,13 @@ export class DeskSensorFusion {
     }
 
     // Independent X & Y tracking with strict zero-crossing + brake-tail absorption.
-    const vx = this.axisX.step(lin.x, dt, this.accThreshold, this.quietFloor);
-    const vy = this.axisY.step(lin.y, dt, this.accThreshold, this.quietFloor);
+    // Only let the stronger axis begin a new move so cross-axis leakage cannot
+    // pull a straight slide sideways.
+    const aMag = Math.hypot(lin.x, lin.y);
+    const domX = Math.abs(lin.x) >= 0.55 * aMag;
+    const domY = Math.abs(lin.y) >= 0.55 * aMag;
+    const vx = this.axisX.step(lin.x, dt, this.accThreshold, this.quietFloor, domX);
+    const vy = this.axisY.step(lin.y, dt, this.accThreshold, this.quietFloor, domY);
 
     const speed = Math.hypot(vx, vy);
     if (speed < 1e-4) {
