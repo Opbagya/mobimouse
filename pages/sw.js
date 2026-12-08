@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mobimouse-pages-v56';
+const CACHE_NAME = 'mobimouse-pages-v57';
 const ASSETS = [
   '/',
   '/styles.css',
