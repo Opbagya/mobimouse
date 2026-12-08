@@ -33,14 +33,14 @@ const DEFAULT_SETTINGS = {
   sound_volume: 0.7,
   settings_hold_guard: true,
   haptics_enabled: true,
-  desk_sensitivity: 12500,
-  desk_threshold_acc: 0.16,
+  desk_sensitivity: 16500,
+  desk_threshold_acc: 0.12,
   desk_threshold_rot: 0.08,
   invert_x: false,
   invert_y: false,
   desktop_theme: 'light',
   phone_theme: 'dark',
-  fusion_v: 62,
+  fusion_v: 63,
 };
 
 let settings = { ...DEFAULT_SETTINGS };
@@ -50,7 +50,7 @@ try {
   if (saved) {
     const parsed = JSON.parse(saved);
     settings = { ...DEFAULT_SETTINGS, ...parsed };
-    if (!parsed.fusion_v || parsed.fusion_v < 62) {
+    if (!parsed.fusion_v || parsed.fusion_v < 63) {
       settings.desk_sensitivity = DEFAULT_SETTINGS.desk_sensitivity;
       settings.desk_threshold_acc = DEFAULT_SETTINGS.desk_threshold_acc;
       settings.desk_threshold_rot = DEFAULT_SETTINGS.desk_threshold_rot;
@@ -1319,6 +1319,9 @@ function verifyOrRestoreConnection() {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
+    fusion.onWake(0.35);
+    lastMotionTs = 0;
+    if (authUnlocked && settings.tracking_mode === 'desk') keepScreenAwake();
     verifyOrRestoreConnection();
   }
 });
@@ -1795,19 +1798,43 @@ function onDeviceMotion(e) {
   }
   if (DEBUG && motionEventCount % 6 === 0 && sensorLiveDebug) {
     sensorLiveDebug.classList.remove('hidden');
-    sensorLiveDebug.textContent = `Events:${motionEventCount} Dyn:${(res.dyn || 0).toFixed(2)} Spr:${(res.spread || 0).toFixed(2)} ${res.active ? 'ACTIVE' : 'idle'} Sent:${motionSentCount}`;
+    sensorLiveDebug.textContent = `Events:${motionEventCount} [${res.source || ''}] Dyn:${(res.dyn || 0).toFixed(2)} Spr:${(res.spread || 0).toFixed(2)} ${res.active ? 'ACTIVE' : 'idle'} Sent:${motionSentCount}`;
   }
+}
+
+function onDeviceOrientation(e) {
+  if (settings.tracking_mode !== 'desk') return;
+  if (e.beta == null || e.gamma == null) return;
+  fusion.updateOrientation(e.alpha, e.beta, e.gamma);
+}
+
+let deskWakeLock = null;
+async function keepScreenAwake() {
+  if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  if (deskWakeLock && !deskWakeLock.released) return;
+  try {
+    deskWakeLock = await navigator.wakeLock.request('screen');
+  } catch {}
 }
 
 async function enableDeskSensors(fromGesture = false) {
   if (!motionListenerActive) {
     window.addEventListener('devicemotion', onDeviceMotion);
+    window.addEventListener('deviceorientation', onDeviceOrientation);
     motionListenerActive = true;
   }
-  if (fromGesture && typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-    try {
-      await DeviceMotionEvent.requestPermission();
-    } catch {}
+  if (fromGesture) {
+    keepScreenAwake();
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      try {
+        await DeviceMotionEvent.requestPermission();
+      } catch {}
+    }
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      try {
+        await DeviceOrientationEvent.requestPermission();
+      } catch {}
+    }
   }
   scheduleSensorHealthCheck();
 }
