@@ -1756,6 +1756,7 @@ function onDeviceMotion(e) {
   const hasRealSignal =
     Math.abs(accObj.x) > 0.001 ||
     Math.abs(accObj.y) > 0.001 ||
+    (accGrav && accGrav.z != null && Math.abs(accGrav.z) > 0.5) ||
     (linObj && (Math.abs(linObj.x) > 0.001 || Math.abs(linObj.y) > 0.001)) ||
     (rot && rot.alpha != null && Math.abs(rot.alpha) > 0.001);
   if (!hasRealSignal) return;
@@ -1767,15 +1768,18 @@ function onDeviceMotion(e) {
   }
 
   const now = performance.now();
-  const dt = lastMotionTs ? Math.max(0.005, Math.min(0.05, (now - lastMotionTs) / 1000)) : 0.016;
+  const rawDt = lastMotionTs ? (now - lastMotionTs) / 1000 : 0.016;
+  const dt = rawDt > 0.12 ? rawDt : Math.max(0.004, Math.min(0.05, rawDt));
   lastMotionTs = now;
 
+  // W3C / WebKit / Chromium DeviceMotionEvent.rotationRate maps:
+  // alpha = X axis (pitch), beta = Y axis (roll), gamma = Z axis (flat-table yaw).
   const toRad = Math.PI / 180;
   const rotObj = rot
     ? {
-        x: rot.beta != null ? rot.beta * toRad : 0,
-        y: rot.gamma != null ? rot.gamma * toRad : 0,
-        z: rot.alpha != null ? rot.alpha * toRad : 0,
+        x: rot.alpha != null ? rot.alpha * toRad : 0,
+        y: rot.beta != null ? rot.beta * toRad : 0,
+        z: rot.gamma != null ? rot.gamma * toRad : 0,
       }
     : { x: 0, y: 0, z: 0 };
 
@@ -1832,7 +1836,7 @@ calibrateBtn.addEventListener('click', async () => {
     desk_threshold_rot: Number(res.rotThreshold.toFixed(3)),
   });
   calibrateBtn.textContent = res.ok === false
-    ? 'Moved too much · Tap to retry'
+    ? (res.reason === 'tilted' ? 'Lay phone flat · Tap to retry' : 'Moved too much · Tap to retry')
     : 'Calibrated! Tap to Re-Calibrate';
   calibrateBtn.classList.remove('calibrating');
   haptic(20);
