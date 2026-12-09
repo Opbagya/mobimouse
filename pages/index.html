@@ -514,6 +514,11 @@
         </div>
       </div>
 
+      <div class="setting-group" id="dirFixGroup">
+        <button type="button" class="btn btn-reset" id="dirFixBtn" style="width:100%;">Fix table direction</button>
+        <div class="toggle-sub">Slide right, then away, so the cursor follows your hand.</div>
+      </div>
+
       <div class="divider"></div>
       <div class="section-title">Hand size &amp; buttons</div>
 
@@ -603,6 +608,18 @@
       </div>
     </div>
   </aside>
+
+  <!-- Two-slide direction check. Everything is measured on the phone from the
+       exact movement values sent to the Mac, so no desktop round-trip is needed. -->
+  <div id="dirFix" class="dir-fix hidden" role="dialog" aria-modal="true" aria-label="Fix table direction">
+    <div class="dir-fix-card">
+      <button type="button" class="dir-fix-close" id="dirFixClose" aria-label="Cancel direction check">&times;</button>
+      <div class="dir-fix-arrow" id="dirFixArrow" aria-hidden="true">&rarr;</div>
+      <div class="dir-fix-title" id="dirFixTitle">Slide the phone right</div>
+      <div class="dir-fix-detail" id="dirFixDetail">Keep it flat on the desk, slide about 15 cm, then stop.</div>
+      <div class="dir-fix-live" id="dirFixLive">Waiting for movement&hellip;</div>
+    </div>
+  </div>
 
   <script type="module" src="/app.js"></script>
 </body>

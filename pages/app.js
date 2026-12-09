@@ -1907,11 +1907,17 @@ function onDeviceMotion(e) {
   if (res.active) {
     if (Math.abs(res.dx) > 0.01 || Math.abs(res.dy) > 0.01) {
       const scale = settings.sensitivity / 1.4;
+      let sx;
+      let sy;
       if (isCssRotated()) {
-        sendMove(res.dy * scale, res.dx * scale);
+        sx = res.dy * scale;
+        sy = res.dx * scale;
       } else {
-        sendMove(res.dx * scale, res.dy * scale);
+        sx = res.dx * scale;
+        sy = res.dy * scale;
       }
+      dirFixSample(sx, sy);
+      sendMove(sx, sy);
       motionSentCount++;
     }
   }
@@ -2271,6 +2277,132 @@ function discardDraft() {
   applySettingsToUI();
 }
 
+// ── Table direction check ──
+// Asks for two slides and measures the exact cursor movement the phone is
+// sending. If "right" or "away" comes out reversed on this phone, the matching
+// invert flag is flipped and saved. Runs entirely on the phone.
+const dirFixEl = document.getElementById('dirFix');
+const dirFixArrow = document.getElementById('dirFixArrow');
+const dirFixTitle = document.getElementById('dirFixTitle');
+const dirFixDetail = document.getElementById('dirFixDetail');
+const dirFixLive = document.getElementById('dirFixLive');
+const dirFixBtn = document.getElementById('dirFixBtn');
+const dirFixClose = document.getElementById('dirFixClose');
+const dirFixGroup = document.getElementById('dirFixGroup');
+let dirFixState = null;
+let dirFixHintTimer = null;
+
+function openDirFix() {
+  closeSettings(false);
+  dirFixState = null;
+  if (!authUnlocked) {
+    dirFixArrow.textContent = '\u2014';
+    dirFixTitle.textContent = 'Connect to your Mac first';
+    dirFixDetail.textContent = 'The direction check only works while the mouse is connected.';
+    dirFixLive.textContent = '';
+    dirFixLive.className = 'dir-fix-live';
+    dirFixEl.classList.remove('hidden');
+    return;
+  }
+  dirFixState = { step: 0, sumX: 0, sumY: 0, xSign: 0, ignoreUntil: 0, timer: null, done: false };
+  setDirFixStep(0);
+  dirFixEl.classList.remove('hidden');
+}
+
+function setDirFixStep(step) {
+  const right = step === 0;
+  dirFixArrow.textContent = right ? '\u2192' : '\u2191';
+  dirFixTitle.textContent = right ? 'Slide the phone right' : 'Slide the phone away';
+  dirFixDetail.textContent = right
+    ? 'Keep it flat on the desk, slide about 15 cm, then stop.'
+    : 'Slide it away from you about 15 cm, then stop.';
+  dirFixLive.textContent = 'Waiting for movement\u2026';
+  dirFixLive.className = 'dir-fix-live';
+}
+
+function dirFixSample(sx, sy) {
+  const st = dirFixState;
+  if (!st || st.done) return;
+  if (performance.now() < st.ignoreUntil) return;
+
+  if (st.step === 0) st.sumX += sx;
+  else st.sumY += sy;
+
+  const total = st.step === 0 ? st.sumX : st.sumY;
+  const cross = st.step === 0 ? Math.abs(st.sumY) : Math.abs(st.sumX);
+  const abs = Math.abs(total);
+  const target = st.step === 0 ? 55 : 40;
+
+  if (abs >= target && abs > cross * 1.15) {
+    if (dirFixLive.className !== 'dir-fix-live good') {
+      dirFixLive.textContent = 'Got it';
+      dirFixLive.className = 'dir-fix-live good';
+      haptic(10);
+    }
+    clearTimeout(st.timer);
+    st.timer = setTimeout(finishDirFixStep, 320);
+  } else if (abs > 6) {
+    dirFixLive.textContent = 'Keep going\u2026';
+    dirFixLive.className = 'dir-fix-live';
+  }
+
+  clearTimeout(dirFixHintTimer);
+  dirFixHintTimer = setTimeout(() => {
+    if (!dirFixState || dirFixState.done) return;
+    dirFixLive.textContent = 'No movement yet \u2014 slide the whole phone on the desk.';
+    dirFixLive.className = 'dir-fix-live bad';
+  }, 2600);
+}
+
+function finishDirFixStep() {
+  const st = dirFixState;
+  if (!st || st.done) return;
+  clearTimeout(dirFixHintTimer);
+
+  if (st.step === 0) {
+    st.xSign = Math.sign(st.sumX);
+    st.step = 1;
+    st.sumX = 0;
+    st.sumY = 0;
+    st.ignoreUntil = performance.now() + 350;
+    setDirFixStep(1);
+    return;
+  }
+
+  st.done = true;
+  const ySign = Math.sign(st.sumY);
+  const patch = {};
+  if (st.xSign < 0) patch.invert_x = !settings.invert_x;
+  if (ySign > 0) patch.invert_y = !settings.invert_y;
+
+  if (Object.keys(patch).length) {
+    settings = { ...settings, ...patch };
+    localStorage.setItem('smartmouse_settings', JSON.stringify(settings));
+    applySettingsToUI();
+    if (isTransportOpen()) sendControl({ type: 'update_settings', settings });
+    dirFixLive.textContent = 'Directions fixed';
+  } else {
+    dirFixLive.textContent = 'Directions already correct';
+  }
+  dirFixLive.className = 'dir-fix-live good';
+  sound.playClick(true);
+  setTimeout(closeDirFix, 1100);
+}
+
+function closeDirFix() {
+  clearTimeout(dirFixState?.timer);
+  clearTimeout(dirFixHintTimer);
+  dirFixState = null;
+  dirFixEl.classList.add('hidden');
+}
+
+if (dirFixBtn) dirFixBtn.addEventListener('click', openDirFix);
+if (dirFixClose) dirFixClose.addEventListener('click', closeDirFix);
+if (DEBUG) {
+  window.__mmDirSample = dirFixSample;
+  window.__mmSetAuth = (v) => { authUnlocked = !!v; };
+}
+
 // ── Settings Sync ──
 function applySettingsToUI() {
   // Draft values preview live on the page without being saved.
@@ -2329,6 +2461,7 @@ function applySettingsToUI() {
   }
   if (s.tracking_mode === 'desk') enableDeskSensors();
   modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === s.tracking_mode));
+  if (dirFixGroup) dirFixGroup.classList.toggle('hidden', s.tracking_mode !== 'desk');
 
   sSensitivity.value = s.sensitivity;
   vSensitivity.textContent = `${Number(s.sensitivity).toFixed(2)}x`;
