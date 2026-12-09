@@ -416,13 +416,7 @@ async fn accept_offer(
                     let dc_sub = dc.clone();
                     tokio::spawn(async move {
                         while let Ok(msg) = rx.recv().await {
-                            // Only forward state the phone UI needs; input replies stay
-                            // on their own path. text_focus drives the phone keyboard bar.
-                            if msg.contains("\"volume_state\"")
-                                || msg.contains("\"settings\"")
-                                || msg.contains("\"text_focus\"")
-                                || msg.contains("\"desk_test\"")
-                            {
+                            if msg.contains("\"volume_state\"") || msg.contains("\"settings\"") {
                                 let authed = { peer_bcast.lock().await.authed };
                                 if authed && dc_sub.send_text(msg).await.is_err() {
                                     break;

@@ -2,15 +2,6 @@ import { MouseSound } from '/sound.js';
 import { DeskSensorFusion } from '/desk-fusion.js';
 
 if ('serviceWorker' in navigator) {
-  const hadController = !!navigator.serviceWorker.controller;
-  // A new build takes over on the next background refresh; reload once so the
-  // phone never keeps running an old copy of the app after an update.
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController) return;
-    if (sessionStorage.getItem('mm_sw_reloaded') === '1') return;
-    try { sessionStorage.setItem('mm_sw_reloaded', '1'); } catch {}
-    location.reload();
-  });
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
@@ -216,11 +207,10 @@ function showHubView(fromMouse = false) {
 }
 
 function syncSettingsAppearance() {
-  const s = typeof draftSettings !== 'undefined' && draftSettings ? draftSettings : settings;
   const inMobile = isMobile || !mouseView.classList.contains('hidden');
   if (desktopThemeGroup) desktopThemeGroup.classList.toggle('hidden', inMobile);
   if (phoneThemeGroup) phoneThemeGroup.classList.toggle('hidden', !inMobile);
-  const sheetTheme = inMobile ? (s.phone_theme === 'light' ? 'light' : 'dark') : (s.desktop_theme === 'dark' ? 'dark' : 'light');
+  const sheetTheme = inMobile ? (settings.phone_theme === 'light' ? 'light' : 'dark') : (settings.desktop_theme === 'dark' ? 'dark' : 'light');
   settingsSheet.dataset.sheetTheme = sheetTheme;
 }
 
@@ -229,9 +219,6 @@ let sheetGuardUntil = 0;
 function openSettings() {
   if (!settingsSheet.classList.contains('hidden')) return;
   if (volumePopover) volumePopover.classList.add('hidden');
-  draftSettings = null;
-  markDraftDirty(false);
-  settingsSheet.classList.remove('previewing');
   syncSettingsAppearance();
   sheetGuardUntil = performance.now() + 340;
   settingsSheet.classList.remove('hidden');
@@ -245,7 +232,6 @@ function openSettings() {
 
 function closeSettings(fromPopstate = false) {
   if (settingsSheet.classList.contains('hidden')) return;
-  discardDraft();
   settingsSheet.classList.add('hidden');
   try {
     if (!fromPopstate && history.state?.view === 'settings') {
@@ -707,11 +693,6 @@ function sendVolumeSet(pct) {
 function handleIncomingText(txt) {
   try {
     const msg = JSON.parse(txt);
-    if (DEBUG) {
-      window.__mmMsgs = window.__mmMsgs || [];
-      window.__mmMsgs.push(msg.type === 'text_focus' ? `${msg.type}:${msg.focused}` : msg.type);
-      if (window.__mmMsgs.length > 60) window.__mmMsgs.shift();
-    }
     if (msg.type === 'auth_required') {
       authUnlocked = false;
       const saved = getSavedPin(sessionToken);
@@ -783,10 +764,6 @@ function handleIncomingText(txt) {
       if (volPtrId === null) {
         syncVolumeDial(msg.volume, !!msg.muted);
       }
-    } else if (msg.type === 'text_focus') {
-      handleTextFocus(!!msg.focused);
-    } else if (msg.type === 'desk_test') {
-      handleDeskTestMessage(msg);
     } else if (msg.type === 'pong' || msg.type === 'rpong') {
       lastDcPongTs = Date.now();
       if (typeof msg.t === 'number') {
@@ -871,8 +848,6 @@ function setStatus(state, text, latency) {
 function markOffline(hint) {
   clearTimeout(connectTimer);
   authUnlocked = false;
-  hideTypeBar();
-  if (deskTestActive) stopDeskTest();
   setStatus('offline', 'Offline', '--ms');
   disconnectBtn.classList.add('hidden');
   pinCard.classList.add('hidden');
@@ -1607,22 +1582,6 @@ let tapDragging = false;
 
 const TRACKPAD_UI_IGNORE = '.button-cluster, .top-bar, .corner-btn, .volume-popover, .desk-actions, .connect-card, .settings-sheet';
 
-// ── macOS-style trackpad acceleration ──
-// Gain is derived from how fast the finger is moving (px per ms), not from the
-// size of a single pointer event. Event size depends on the phone's touch
-// sample rate, so the old per-event curve made a fast flick feel slow on a
-// 120 Hz screen and twitchy on a slow one. Slow drags stay near 1:1 for
-// precision; a fast swipe ramps to ~5x so a short flick crosses the screen.
-const TP_GAIN_REF = 0.45; // 450 px/s — middle of the curve
-let tpSpeed = 0; // smoothed finger speed, px/ms
-
-function trackpadGain(speedPxPerMs, sensitivity) {
-  const sens = Number.isFinite(sensitivity) && sensitivity > 0 ? sensitivity : 1.4;
-  const v = Math.max(0, Number.isFinite(speedPxPerMs) ? speedPxPerMs : 0);
-  const curve = 0.72 + 2.1 * Math.pow(v / TP_GAIN_REF, 0.78);
-  return Math.max(0.4, Math.min(5.8, (curve * sens) / 1.4));
-}
-
 mouseView.addEventListener('pointerdown', (e) => {
   if (!authUnlocked) return;
   if (settings.tracking_mode === 'desk') {
@@ -1635,9 +1594,8 @@ mouseView.addEventListener('pointerdown', (e) => {
   if (isPalm(e)) return;
   sound.unlock();
   mouseView.setPointerCapture(e.pointerId);
-  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, t: 0 });
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (activePointers.size === 1) {
-    tpSpeed = 0;
     const now = performance.now();
     tapStartTime = now;
     tapMoved = false;
@@ -1662,33 +1620,13 @@ mouseView.addEventListener('pointermove', (e) => {
   const prev = activePointers.get(e.pointerId);
   if (!prev || isPalm(e)) return;
 
-  // Coalesced events carry the points the browser merged into this frame, so a
-  // fast swipe keeps its true path instead of one big jump per frame.
-  const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
-  const points = coalesced && coalesced.length ? coalesced : [e];
-
-  let dx = 0;
-  let dy = 0;
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i];
-    dx += p.clientX - prev.x;
-    dy += p.clientY - prev.y;
-    prev.x = p.clientX;
-    prev.y = p.clientY;
-  }
+  let dx = e.clientX - prev.x;
+  let dy = e.clientY - prev.y;
+  prev.x = e.clientX;
+  prev.y = e.clientY;
   const stepDist = Math.hypot(dx, dy);
   tapTotalDist += stepDist;
   if (tapTotalDist > 5) tapMoved = true;
-
-  const now = (typeof e.timeStamp === 'number' && e.timeStamp > 0) ? e.timeStamp : performance.now();
-  if (prev.t && now > prev.t) {
-    const dt = Math.min(64, Math.max(3, now - prev.t));
-    const inst = stepDist / dt;
-    const alpha = 1 - Math.exp(-dt / 35);
-    tpSpeed += (inst - tpSpeed) * alpha;
-  }
-  prev.t = now;
-  if (stepDist <= 0) return;
 
   // Map touch deltas cleanly when phone is in software 90-deg landscape mode.
   if (isCssRotated()) {
@@ -1711,9 +1649,9 @@ mouseView.addEventListener('pointermove', (e) => {
       sendButton(0, 1);
       haptic(10);
     }
-    const gain = trackpadGain(tpSpeed, settings.sensitivity);
-    const sx = dx * gain * (settings.invert_x ? -1 : 1);
-    const sy = dy * gain * (settings.invert_y ? -1 : 1);
+    const accel = 1 + 0.075 * Math.min(stepDist, 16);
+    const sx = dx * settings.sensitivity * accel * (settings.invert_x ? -1 : 1);
+    const sy = dy * settings.sensitivity * accel * (settings.invert_y ? -1 : 1);
     sendMove(sx, sy);
   }
 });
@@ -1723,7 +1661,6 @@ function handleSurfaceEnd(e) {
   activePointers.delete(e.pointerId);
 
   if (activePointers.size === 0) {
-    tpSpeed = 0;
     if (tapDragging) {
       tapDragging = false;
       tapDragCandidate = false;
@@ -1734,7 +1671,6 @@ function handleSurfaceEnd(e) {
 
     const elapsed = performance.now() - tapStartTime;
     if (maxPointersInGesture === 1 && !tapMoved && elapsed < 240) {
-      lastSurfaceTapTs = performance.now();
       sendButton(0, 2);
       sound.playClick(true);
       haptic(10);
@@ -1759,171 +1695,6 @@ function handleSurfaceEnd(e) {
 
 mouseView.addEventListener('pointerup', handleSurfaceEnd);
 mouseView.addEventListener('pointercancel', handleSurfaceEnd);
-
-// ── Trackpad keyboard → Mac ──
-// When a tap lands in a text box on the computer, the desktop app broadcasts
-// text_focus. We then raise the phone's own keyboard (Google/SwiftKey/Safari)
-// so it follows the phone orientation, and forward every keystroke to the Mac.
-const typeBar = document.getElementById('typeBar');
-const typeSink = document.getElementById('typeSink');
-const typeCloseBtn = document.getElementById('typeCloseBtn');
-const typeOpenBtn = document.getElementById('typeOpenBtn');
-let typeBarOpen = false;
-let typeComposing = false;
-let typeSinkFocused = false;
-let lastSurfaceTapTs = 0;
-
-function handleTextFocus(focused) {
-  if (!authUnlocked || settings.tracking_mode !== 'trackpad') {
-    hideTypeBar();
-    return;
-  }
-  if (focused) showTypeBar();
-  else hideTypeBar();
-}
-
-function showTypeBar() {
-  if (!typeBar || !authUnlocked || settings.tracking_mode !== 'trackpad') return;
-  if (settingsSheet && !settingsSheet.classList.contains('hidden')) return;
-  if (!typeBarOpen) {
-    typeBarOpen = true;
-    typeBar.classList.remove('hidden');
-    syncTypeBarPosition();
-    // Phones only show their on-screen keyboard when focus happens inside a real
-    // touch. The Mac reports the text field a few milliseconds after our tap, so
-    // try to spend that same touch's activation — and if the browser refuses,
-    // the bar stays up and a single tap on it opens the keyboard.
-    const recentTouch = performance.now() - lastSurfaceTapTs < 1200;
-    if (recentTouch) focusTypeSink();
-  }
-  if (!typeSinkFocused) {
-    typeBar.classList.add('waiting');
-  }
-}
-
-function focusTypeSink() {
-  try {
-    typeSink.focus({ preventScroll: true });
-  } catch {
-    try { typeSink.focus(); } catch {}
-  }
-}
-
-function hideTypeBar() {
-  if (!typeBar) return;
-  typeBarOpen = false;
-  typeBar.classList.add('hidden');
-  typeBar.classList.remove('waiting');
-  typeSink.value = '';
-  try { typeSink.blur(); } catch {}
-}
-
-// Keep the bar sitting on top of the on-screen keyboard (iOS shrinks the visual
-// viewport instead of the layout viewport, so a plain fixed element ends up
-// hidden behind the keys).
-function syncTypeBarPosition() {
-  if (!typeBar) return;
-  const vv = window.visualViewport;
-  if (!vv) return;
-  const gap = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-  typeBar.style.bottom = `calc(${Math.round(gap)}px + max(10px, env(safe-area-inset-bottom)))`;
-}
-
-if (window.visualViewport) {
-  window.visualViewport.addEventListener('resize', syncTypeBarPosition);
-  window.visualViewport.addEventListener('scroll', syncTypeBarPosition);
-}
-
-if (DEBUG) window.__mmTextFocus = handleTextFocus;
-if (DEBUG) {
-  window.__mmDbg = () => ({
-    ws: ws ? ws.readyState : null,
-    sig: sigWs ? sigWs.readyState : null,
-    relay: relayPreferred,
-    relayMode,
-    dc: rtcDc ? rtcDc.readyState : null,
-    pc: rtcPc ? rtcPc.connectionState : null,
-    lastTap: lastSurfaceTapTs,
-    barOpen: typeBarOpen,
-    focused: typeSinkFocused,
-    mode: settings.tracking_mode,
-    auth: authUnlocked,
-  });
-}
-
-function flushTypeText() {
-  const text = typeSink.value;
-  if (!text) return;
-  sendControl({ type: 'key_text', text });
-  typeSink.value = '';
-}
-
-if (typeSink) {
-  typeSink.addEventListener('focus', () => {
-    typeSinkFocused = true;
-    typeBar.classList.remove('waiting');
-    syncTypeBarPosition();
-  });
-  typeSink.addEventListener('blur', () => {
-    typeSinkFocused = false;
-    if (typeBarOpen) typeBar.classList.add('waiting');
-  });
-  typeSink.addEventListener('compositionstart', () => { typeComposing = true; });
-  typeSink.addEventListener('compositionend', () => {
-    typeComposing = false;
-    flushTypeText();
-  });
-  typeSink.addEventListener('input', (e) => {
-    if (typeComposing) return;
-    const it = e.inputType || '';
-    if (it === 'deleteContentBackward') {
-      sendControl({ type: 'key_special', key: 'backspace' });
-      typeSink.value = '';
-      return;
-    }
-    if (it === 'insertLineBreak' || it === 'insertParagraph') {
-      sendControl({ type: 'key_special', key: 'enter' });
-      typeSink.value = '';
-      return;
-    }
-    flushTypeText();
-  });
-  typeSink.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      sendControl({ type: 'key_special', key: 'enter' });
-    } else if (e.key === 'Tab') {
-      e.preventDefault();
-      sendControl({ type: 'key_special', key: 'tab' });
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      sendControl({ type: 'key_special', key: 'escape' });
-    }
-  });
-}
-
-if (typeCloseBtn) {
-  typeCloseBtn.addEventListener('click', (e) => {
-    e.preventDefault();
-    hideTypeBar();
-    haptic(8);
-  });
-}
-if (typeBar) {
-  // Any tap on the bar itself is a real user gesture — use it to open the
-  // keyboard even when the browser refused the automatic focus.
-  typeBar.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('#typeCloseBtn')) return;
-    if (!typeSinkFocused) focusTypeSink();
-  });
-}
-if (typeOpenBtn) {
-  typeOpenBtn.addEventListener('click', (e) => {
-    e.preventDefault();
-    sound.unlock();
-    showTypeBar();
-  });
-}
 
 // ── Left & Right Buttons ──
 function bindMouseButton(el, btnIndex) {
@@ -2122,17 +1893,11 @@ function onDeviceMotion(e) {
   if (res.active) {
     if (Math.abs(res.dx) > 0.01 || Math.abs(res.dy) > 0.01) {
       const scale = settings.sensitivity / 1.4;
-      let sx;
-      let sy;
       if (isCssRotated()) {
-        sx = res.dy * scale;
-        sy = res.dx * scale;
+        sendMove(res.dy * scale, res.dx * scale);
       } else {
-        sx = res.dx * scale;
-        sy = res.dy * scale;
+        sendMove(res.dx * scale, res.dy * scale);
       }
-      sendMove(sx, sy);
-      if (deskTestActive) deskTestFeed(sx, sy);
       motionSentCount++;
     }
   }
@@ -2146,296 +1911,6 @@ function onDeviceOrientation(e) {
   if (settings.tracking_mode !== 'desk') return;
   if (e.beta == null || e.gamma == null) return;
   fusion.updateOrientation(e.alpha, e.beta, e.gamma);
-}
-
-// ── Guided direction check ──
-// The desktop can ask the phone to run this: it slides the phone in known
-// directions and compares the movement it sends with the direction asked for.
-// Everything is measured live while each prompt is on screen, then reported
-// back so an inverted axis can be fixed without guessing.
-const deskTestEl = document.getElementById('deskTest');
-const deskTestStepEl = document.getElementById('deskTestStep');
-const deskTestArrowEl = document.getElementById('deskTestArrow');
-const deskTestTitleEl = document.getElementById('deskTestTitle');
-const deskTestDetailEl = document.getElementById('deskTestDetail');
-const deskTestLiveEl = document.getElementById('deskTestLive');
-const deskTestProgressEl = document.getElementById('deskTestProgress');
-const deskTestCloseBtn = document.getElementById('deskTestClose');
-
-const DESK_TEST_STEPS = [
-  { key: 'right', title: 'RIGHT', arrow: '\u2192', vx: 1, vy: 0 },
-  { key: 'left', title: 'LEFT', arrow: '\u2190', vx: -1, vy: 0 },
-  { key: 'forward', title: 'FORWARD', arrow: '\u2191', vx: 0, vy: -1 },
-  { key: 'back', title: 'BACK', arrow: '\u2193', vx: 0, vy: 1 },
-  { key: 'ne', title: 'UP-RIGHT', arrow: '\u2197', vx: 0.70711, vy: -0.70711 },
-  { key: 'sw', title: 'DOWN-LEFT', arrow: '\u2199', vx: -0.70711, vy: 0.70711 },
-];
-
-let deskTestActive = false;
-let deskTestIndex = 0;
-let deskTestPhase = 'idle';
-let deskTestSumX = 0;
-let deskTestSumY = 0;
-let deskTestLastMoveTs = 0;
-let deskTestSegStart = 0;
-let deskTestLastLiveTs = 0;
-let deskTestResults = [];
-let deskTestTimer = null;
-let deskTestAdvanceTimer = null;
-
-function deskTestGlyph(vx, vy) {
-  const ang = Math.atan2(-vy, vx);
-  const dirs = ['\u2192', '\u2197', '\u2191', '\u2196', '\u2190', '\u2199', '\u2193', '\u2198'];
-  const idx = Math.round(((ang < 0 ? ang + Math.PI * 2 : ang) / (Math.PI / 4))) % 8;
-  return dirs[idx];
-}
-
-function deskTestFeed(sx, sy) {
-  if (!deskTestActive) return;
-  if (deskTestPhase !== 'wait' && deskTestPhase !== 'move') return;
-  const mag = Math.hypot(sx, sy);
-  if (!(mag > 0.01)) return;
-  deskTestSumX += sx;
-  deskTestSumY += sy;
-  deskTestLastMoveTs = performance.now();
-  if (deskTestPhase === 'wait') {
-    deskTestPhase = 'move';
-    deskTestArrowEl.classList.add('moving');
-  }
-  const total = Math.hypot(deskTestSumX, deskTestSumY);
-  deskTestProgressEl.style.width = `${Math.min(100, (total / 220) * 100)}%`;
-  const now = performance.now();
-  if (now - deskTestLastLiveTs > 120) {
-    deskTestLastLiveTs = now;
-    deskTestLiveEl.className = 'desk-test-live';
-    deskTestLiveEl.textContent = `Cursor moved ${Math.round(total)} px ${deskTestGlyph(deskTestSumX, deskTestSumY)}`;
-    sendControl({
-      type: 'desk_test',
-      action: 'live',
-      index: deskTestIndex,
-      key: DESK_TEST_STEPS[deskTestIndex].key,
-      dx: Math.round(sx * 100) / 100,
-      dy: Math.round(sy * 100) / 100,
-      sumX: Math.round(deskTestSumX),
-      sumY: Math.round(deskTestSumY),
-    });
-  }
-}
-
-function deskTestShowStep() {
-  const step = DESK_TEST_STEPS[deskTestIndex];
-  deskTestSumX = 0;
-  deskTestSumY = 0;
-  deskTestLastMoveTs = 0;
-  deskTestSegStart = performance.now();
-  deskTestPhase = 'wait';
-  deskTestStepEl.textContent = `Step ${deskTestIndex + 1} of ${DESK_TEST_STEPS.length}`;
-  deskTestArrowEl.textContent = step.arrow;
-  deskTestArrowEl.classList.remove('moving');
-  deskTestTitleEl.textContent = `Slide the phone ${step.title}`;
-  deskTestDetailEl.textContent = step.key === 'forward'
-    ? 'Push it away from you, roughly 20 cm, then stop.'
-    : step.key === 'back'
-      ? 'Pull it toward you, roughly 20 cm, then stop.'
-      : 'Keep it flat on the desk, slide about 20 cm, then stop.';
-  deskTestLiveEl.className = 'desk-test-live';
-  deskTestLiveEl.textContent = 'Waiting for movement\u2026';
-  deskTestProgressEl.style.width = '0%';
-}
-
-function deskTestTick() {
-  if (!deskTestActive || deskTestPhase === 'pause' || deskTestPhase === 'done') return;
-  const now = performance.now();
-  const total = Math.hypot(deskTestSumX, deskTestSumY);
-  const timeout = now - deskTestSegStart > 8000;
-  if (deskTestPhase === 'wait') {
-    if (timeout) deskTestFinishSegment();
-    return;
-  }
-  if (deskTestPhase === 'move' && ((now - deskTestLastMoveTs > 280 && total > 12) || timeout)) {
-    deskTestFinishSegment();
-  }
-}
-
-function deskTestFinishSegment() {
-  if (!deskTestActive || deskTestPhase === 'pause' || deskTestPhase === 'done') return;
-  deskTestPhase = 'pause';
-  const step = DESK_TEST_STEPS[deskTestIndex];
-  const total = Math.hypot(deskTestSumX, deskTestSumY);
-  let verdict = 'none';
-  let align = 0;
-  if (total >= 12) {
-    align = (deskTestSumX * step.vx + deskTestSumY * step.vy) / total;
-    verdict = align > 0.55 ? 'ok' : align < -0.55 ? 'inverted' : 'sideways';
-  }
-  const result = {
-    key: step.key,
-    verdict,
-    align: Math.round(align * 100) / 100,
-    dx: Math.round(deskTestSumX),
-    dy: Math.round(deskTestSumY),
-    total: Math.round(total),
-  };
-  deskTestResults.push(result);
-  sendControl({
-    type: 'desk_test',
-    action: 'result',
-    index: deskTestIndex,
-    key: result.key,
-    verdict,
-    align: result.align,
-    dx: result.dx,
-    dy: result.dy,
-    total: result.total,
-  });
-
-  deskTestLiveEl.className = `desk-test-live ${verdict === 'ok' ? 'good' : verdict === 'inverted' ? 'bad' : ''}`;
-  deskTestLiveEl.textContent = verdict === 'ok'
-    ? '\u2713 Correct direction'
-    : verdict === 'inverted'
-      ? '\u2717 Moved the opposite way'
-      : verdict === 'sideways'
-        ? 'Mostly sideways \u2014 try a straight slide'
-        : 'No movement \u2014 slide about 20 cm';
-  deskTestProgressEl.style.width = '100%';
-
-  deskTestIndex++;
-  clearTimeout(deskTestAdvanceTimer);
-  deskTestAdvanceTimer = setTimeout(() => {
-    if (!deskTestActive) return;
-    if (deskTestIndex >= DESK_TEST_STEPS.length) deskTestFinish();
-    else deskTestShowStep();
-  }, verdict === 'ok' ? 900 : 1500);
-}
-
-function deskTestAxisVerdict(values) {
-  if (!values.length) return 'unknown';
-  if (values.every((a) => a < -0.4)) return 'inverted';
-  if (values.every((a) => a > 0.4)) return 'ok';
-  return 'mixed';
-}
-
-function deskTestFinish() {
-  deskTestPhase = 'done';
-  const axes = { x: [], y: [] };
-  for (const r of deskTestResults) {
-    const step = DESK_TEST_STEPS.find((s) => s.key === r.key);
-    if (!step || r.verdict === 'none' || Math.abs(r.align) <= 0.4) continue;
-    if (Math.abs(step.vx) > 0.7) axes.x.push(r.align);
-    if (Math.abs(step.vy) > 0.7) axes.y.push(r.align);
-  }
-  const xVerdict = deskTestAxisVerdict(axes.x);
-  const yVerdict = deskTestAxisVerdict(axes.y);
-  const fixX = xVerdict === 'inverted';
-  const fixY = yVerdict === 'inverted';
-
-  if (fixX || fixY) {
-    pushSettings({ invert_x: fixX ? !settings.invert_x : settings.invert_x, invert_y: fixY ? !settings.invert_y : settings.invert_y });
-    const flipped = [fixX ? 'left/right' : '', fixY ? 'forward/back' : ''].filter(Boolean).join(' and ');
-    deskTestStepEl.textContent = 'Fixed';
-    deskTestArrowEl.textContent = '\u2713';
-    deskTestTitleEl.textContent = `${flipped} flipped`;
-    deskTestDetailEl.textContent = 'Try sliding the phone right \u2014 the cursor should follow.';
-  } else if (xVerdict === 'ok' && yVerdict === 'ok') {
-    deskTestStepEl.textContent = 'All good';
-    deskTestArrowEl.textContent = '\u2713';
-    deskTestTitleEl.textContent = 'Directions are correct';
-    deskTestDetailEl.textContent = 'Cursor follows the phone the way it should.';
-  } else {
-    deskTestStepEl.textContent = 'Unclear';
-    deskTestArrowEl.textContent = '?';
-    deskTestTitleEl.textContent = 'Could not read a clear direction';
-    deskTestDetailEl.textContent = 'Keep the phone flat and slide about 20 cm for each step.';
-  }
-  deskTestLiveEl.className = 'desk-test-live';
-  deskTestLiveEl.textContent = '';
-  deskTestProgressEl.style.width = '100%';
-
-  sendControl({
-    type: 'desk_test',
-    action: 'done',
-    x: xVerdict,
-    y: yVerdict,
-    fixX,
-    fixY,
-    invertX: settings.invert_x,
-    invertY: settings.invert_y,
-    results: deskTestResults,
-  });
-
-  clearTimeout(deskTestAdvanceTimer);
-  deskTestAdvanceTimer = setTimeout(() => {
-    if (deskTestActive) stopDeskTest();
-  }, 4200);
-}
-
-function startDeskTest() {
-  if (!authUnlocked) {
-    sendControl({ type: 'desk_test', action: 'status', state: 'offline' });
-    return;
-  }
-  if (deskTestActive) {
-    deskTestIndex = 0;
-    deskTestResults = [];
-    deskTestShowStep();
-    return;
-  }
-  if (settings.tracking_mode !== 'desk') pushSettings({ tracking_mode: 'desk' });
-  enableDeskSensors();
-  deskTestActive = true;
-  deskTestIndex = 0;
-  deskTestResults = [];
-  deskTestPhase = 'wait';
-  deskTestEl.classList.remove('hidden');
-  deskTestShowStep();
-  clearInterval(deskTestTimer);
-  deskTestTimer = setInterval(deskTestTick, 90);
-  sendControl({ type: 'desk_test', action: 'status', state: 'running' });
-}
-
-function stopDeskTest() {
-  deskTestActive = false;
-  deskTestPhase = 'idle';
-  clearInterval(deskTestTimer);
-  clearTimeout(deskTestAdvanceTimer);
-  deskTestTimer = null;
-  deskTestAdvanceTimer = null;
-  deskTestEl.classList.add('hidden');
-}
-
-function handleDeskTestMessage(msg) {
-  const action = msg.action;
-  if (action === 'start') startDeskTest();
-  else if (action === 'stop') stopDeskTest();
-}
-
-if (deskTestCloseBtn) {
-  deskTestCloseBtn.addEventListener('click', () => {
-    sendControl({ type: 'desk_test', action: 'status', state: 'cancelled' });
-    stopDeskTest();
-    haptic(8);
-  });
-}
-
-if (DEBUG) {
-  window.__mmDeskTest = {
-    start: startDeskTest,
-    stop: stopDeskTest,
-    feed: deskTestFeed,
-    tick: deskTestTick,
-    finishSegment: deskTestFinishSegment,
-    finish: deskTestFinish,
-    state: () => ({
-      active: deskTestActive,
-      index: deskTestIndex,
-      phase: deskTestPhase,
-      sumX: deskTestSumX,
-      sumY: deskTestSumY,
-      results: deskTestResults.slice(),
-      invertX: settings.invert_x,
-      invertY: settings.invert_y,
-    }),
-  };
 }
 
 let deskWakeLock = null;
@@ -2628,7 +2103,7 @@ bindHoldGuard(volumeTrigger, volHoldRing, () => {
   }
 });
 
-closeSettingsBtn.addEventListener('click', () => commitSettings());
+closeSettingsBtn.addEventListener('click', () => closeSettings(false));
 volCloseBtn.addEventListener('click', () => volumePopover.classList.add('hidden'));
 
 // ── Calibrated 270-deg Rotary Volume Knob (-135deg = 0% to +135deg = 100%) ──
@@ -2723,98 +2198,31 @@ volMuteBtn.addEventListener('click', () => {
   haptic(12);
 });
 
-// ── Settings staging ──
-// Nothing inside the sheet is saved until the user presses Apply, so brushing a
-// slider while scrolling can never change the layout by accident. While a value
-// is being changed the sheet goes translucent so the deck behind it is visible.
-let draftSettings = null;
-let previewIdleTimer = null;
-
-function activeSettings() {
-  return draftSettings || settings;
-}
-
-function markDraftDirty(dirty) {
-  if (!closeSettingsBtn) return;
-  closeSettingsBtn.classList.toggle('apply-ready', dirty);
-  closeSettingsBtn.textContent = dirty ? 'Apply changes' : 'Apply';
-}
-
-function stageSettings(patch) {
-  if (!draftSettings) draftSettings = { ...settings };
-  draftSettings = { ...draftSettings, ...patch };
-  markDraftDirty(true);
-  applySettingsToUI();
-  settingsSheet.classList.add('previewing');
-  clearTimeout(previewIdleTimer);
-  previewIdleTimer = setTimeout(() => {
-    if (draftSettings) settingsSheet.classList.remove('previewing');
-  }, 1100);
-}
-
-function commitSettings() {
-  clearTimeout(previewIdleTimer);
-  settingsSheet.classList.remove('previewing');
-  if (!draftSettings) {
-    closeSettings(false);
-    return;
-  }
-  const next = draftSettings;
-  draftSettings = null;
-  markDraftDirty(false);
-  settings = { ...settings, ...next };
-  localStorage.setItem('smartmouse_settings', JSON.stringify(settings));
-  applySettingsToUI();
-  if (isTransportOpen()) {
-    sendControl({ type: 'update_settings', settings });
-  }
-  sound.playClick(true);
-  haptic(12);
-  closeSettings(false);
-}
-
-function discardDraft() {
-  clearTimeout(previewIdleTimer);
-  settingsSheet.classList.remove('previewing');
-  if (!draftSettings) return;
-  draftSettings = null;
-  markDraftDirty(false);
-  applySettingsToUI();
-}
-
 // ── Settings Sync ──
 function applySettingsToUI() {
-  const s = activeSettings();
-  document.documentElement.dataset.desktopTheme = s.desktop_theme === 'dark' ? 'dark' : 'light';
-  document.documentElement.dataset.phoneTheme = s.phone_theme === 'light' ? 'light' : 'dark';
-  mouseView.dataset.phoneTheme = s.phone_theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.desktopTheme = settings.desktop_theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.phoneTheme = settings.phone_theme === 'light' ? 'light' : 'dark';
+  mouseView.dataset.phoneTheme = settings.phone_theme === 'light' ? 'light' : 'dark';
   if (desktopThemeBtn) {
-    const dark = s.desktop_theme === 'dark';
-    const moon = desktopThemeBtn.querySelector('.theme-icon-moon');
-    const sun = desktopThemeBtn.querySelector('.theme-icon-sun');
-    if (moon) moon.classList.toggle('hidden', dark);
-    if (sun) sun.classList.toggle('hidden', !dark);
-    const label = dark ? 'Switch to light mode' : 'Switch to dark mode';
-    desktopThemeBtn.setAttribute('aria-label', label);
-    desktopThemeBtn.title = label;
+    desktopThemeBtn.textContent = settings.desktop_theme === 'dark' ? 'Light mode' : 'Dark mode';
   }
-  desktopThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.dtheme === (s.desktop_theme === 'dark' ? 'dark' : 'light')));
-  phoneThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.ptheme === (s.phone_theme === 'light' ? 'light' : 'dark')));
+  desktopThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.dtheme === (settings.desktop_theme === 'dark' ? 'dark' : 'light')));
+  phoneThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.ptheme === (settings.phone_theme === 'light' ? 'light' : 'dark')));
   syncSettingsAppearance();
   updateThemeColorMeta();
 
-  document.documentElement.style.setProperty('--btn-height', `${s.button_height_pct}dvh`);
-  document.documentElement.style.setProperty('--btn-offset', `${s.button_offset_px}px`);
-  document.documentElement.style.setProperty('--scroll-width', `${s.scroll_width_pct}%`);
+  document.documentElement.style.setProperty('--btn-height', `${settings.button_height_pct}dvh`);
+  document.documentElement.style.setProperty('--btn-offset', `${settings.button_offset_px}px`);
+  document.documentElement.style.setProperty('--scroll-width', `${settings.scroll_width_pct}%`);
 
-  sound.enabled = s.sound_enabled;
-  sound.volume = s.sound_volume;
+  sound.enabled = settings.sound_enabled;
+  sound.volume = settings.sound_volume;
   fusion.configure({
-    sensitivity: s.desk_sensitivity,
-    accThreshold: s.desk_threshold_acc,
-    rotThreshold: s.desk_threshold_rot,
-    invertX: !!s.invert_x,
-    invertY: !!s.invert_y,
+    sensitivity: settings.desk_sensitivity,
+    accThreshold: settings.desk_threshold_acc,
+    rotThreshold: settings.desk_threshold_rot,
+    invertX: !!settings.invert_x,
+    invertY: !!settings.invert_y,
     onAutoCalibrated: () => {
       if (calibrateBtn && !calibrateBtn.classList.contains('calibrating')) {
         calibrateBtn.textContent = 'Auto-calibrated · Tap to recalibrate';
@@ -2823,46 +2231,45 @@ function applySettingsToUI() {
   });
 
   if (DEBUG && sensorLiveDebug) {
-    sensorLiveDebug.classList.toggle('hidden', s.tracking_mode !== 'desk');
-    if (s.tracking_mode === 'desk' && motionEventCount === 0) {
+    sensorLiveDebug.classList.toggle('hidden', settings.tracking_mode !== 'desk');
+    if (settings.tracking_mode === 'desk' && motionEventCount === 0) {
       sensorLiveDebug.textContent = 'Waiting for motion sensors...';
     }
   }
-  mouseView.dataset.mode = s.tracking_mode === 'trackpad' ? 'trackpad' : 'desk';
-  if (s.tracking_mode !== 'trackpad') hideTypeBar();
+  mouseView.dataset.mode = settings.tracking_mode === 'trackpad' ? 'trackpad' : 'desk';
   applyRotationUI();
-  deskActions.classList.toggle('hidden', s.tracking_mode !== 'desk' || !authUnlocked);
+  deskActions.classList.toggle('hidden', settings.tracking_mode !== 'desk' || !authUnlocked);
   if (trackpadHint) {
-    trackpadHint.classList.toggle('hidden', s.tracking_mode !== 'trackpad' || !authUnlocked);
+    trackpadHint.classList.toggle('hidden', settings.tracking_mode !== 'trackpad' || !authUnlocked);
   }
   if (calibrateBtn) {
-    calibrateBtn.classList.toggle('hidden', s.tracking_mode === 'desk' && motionEventCount === 0);
+    calibrateBtn.classList.toggle('hidden', settings.tracking_mode === 'desk' && motionEventCount === 0);
   }
-  if (s.tracking_mode === 'desk') enableDeskSensors();
-  modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === s.tracking_mode));
+  if (settings.tracking_mode === 'desk') enableDeskSensors();
+  modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === settings.tracking_mode));
 
-  sSensitivity.value = s.sensitivity;
-  vSensitivity.textContent = `${Number(s.sensitivity).toFixed(2)}x`;
-  sScrollSpeed.value = s.scroll_speed;
-  vScrollSpeed.textContent = `${Number(s.scroll_speed).toFixed(1)}x`;
-  sNaturalScroll.checked = s.natural_scroll;
-  if (sInvertX) sInvertX.checked = !!s.invert_x;
-  if (sInvertY) sInvertY.checked = !!s.invert_y;
+  sSensitivity.value = settings.sensitivity;
+  vSensitivity.textContent = `${Number(settings.sensitivity).toFixed(2)}x`;
+  sScrollSpeed.value = settings.scroll_speed;
+  vScrollSpeed.textContent = `${Number(settings.scroll_speed).toFixed(1)}x`;
+  sNaturalScroll.checked = settings.natural_scroll;
+  if (sInvertX) sInvertX.checked = !!settings.invert_x;
+  if (sInvertY) sInvertY.checked = !!settings.invert_y;
 
-  sBtnHeight.value = s.button_height_pct;
-  vBtnHeight.textContent = `${s.button_height_pct}%`;
-  sBtnOffset.value = s.button_offset_px;
-  vBtnOffset.textContent = `${s.button_offset_px}px`;
-  sScrollWidth.value = s.scroll_width_pct;
-  vScrollWidth.textContent = `${s.scroll_width_pct}%`;
+  sBtnHeight.value = settings.button_height_pct;
+  vBtnHeight.textContent = `${settings.button_height_pct}%`;
+  sBtnOffset.value = settings.button_offset_px;
+  vBtnOffset.textContent = `${settings.button_offset_px}px`;
+  sScrollWidth.value = settings.scroll_width_pct;
+  vScrollWidth.textContent = `${settings.scroll_width_pct}%`;
 
-  sPalm.value = s.palm_rejection_px;
-  vPalm.textContent = s.palm_rejection_px === 0 ? 'Off' : `${s.palm_rejection_px}px`;
-  sSoundEnabled.checked = s.sound_enabled;
-  sSoundVol.value = s.sound_volume;
-  vSoundVol.textContent = `${Math.round(s.sound_volume * 100)}%`;
-  sHoldGuard.checked = s.settings_hold_guard;
-  sHaptics.checked = s.haptics_enabled;
+  sPalm.value = settings.palm_rejection_px;
+  vPalm.textContent = settings.palm_rejection_px === 0 ? 'Off' : `${settings.palm_rejection_px}px`;
+  sSoundEnabled.checked = settings.sound_enabled;
+  sSoundVol.value = settings.sound_volume;
+  vSoundVol.textContent = `${Math.round(settings.sound_volume * 100)}%`;
+  sHoldGuard.checked = settings.settings_hold_guard;
+  sHaptics.checked = settings.haptics_enabled;
 }
 
 function pushSettings(patch) {
@@ -2881,33 +2288,33 @@ if (desktopThemeBtn) {
 }
 
 desktopThemeButtons.forEach((btn) => {
-  btn.addEventListener('click', () => stageSettings({ desktop_theme: btn.dataset.dtheme }));
+  btn.addEventListener('click', () => pushSettings({ desktop_theme: btn.dataset.dtheme }));
 });
 
 phoneThemeButtons.forEach((btn) => {
-  btn.addEventListener('click', () => stageSettings({ phone_theme: btn.dataset.ptheme }));
+  btn.addEventListener('click', () => pushSettings({ phone_theme: btn.dataset.ptheme }));
 });
 
 modeButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
-    stageSettings({ tracking_mode: btn.dataset.mode });
+    pushSettings({ tracking_mode: btn.dataset.mode });
     if (btn.dataset.mode === 'desk') enableDeskSensors();
   });
 });
 
-sSensitivity.addEventListener('input', () => stageSettings({ sensitivity: parseFloat(sSensitivity.value) }));
-sScrollSpeed.addEventListener('input', () => stageSettings({ scroll_speed: parseFloat(sScrollSpeed.value) }));
-sNaturalScroll.addEventListener('change', () => stageSettings({ natural_scroll: sNaturalScroll.checked }));
-if (sInvertX) sInvertX.addEventListener('change', () => stageSettings({ invert_x: sInvertX.checked }));
-if (sInvertY) sInvertY.addEventListener('change', () => stageSettings({ invert_y: sInvertY.checked }));
-sBtnHeight.addEventListener('input', () => stageSettings({ button_height_pct: parseInt(sBtnHeight.value, 10) }));
-sBtnOffset.addEventListener('input', () => stageSettings({ button_offset_px: parseInt(sBtnOffset.value, 10) }));
-sScrollWidth.addEventListener('input', () => stageSettings({ scroll_width_pct: parseInt(sScrollWidth.value, 10) }));
-sPalm.addEventListener('input', () => stageSettings({ palm_rejection_px: parseInt(sPalm.value, 10) }));
-sSoundEnabled.addEventListener('change', () => stageSettings({ sound_enabled: sSoundEnabled.checked }));
-sSoundVol.addEventListener('input', () => stageSettings({ sound_volume: parseFloat(sSoundVol.value) }));
-sHoldGuard.addEventListener('change', () => stageSettings({ settings_hold_guard: sHoldGuard.checked }));
-sHaptics.addEventListener('change', () => stageSettings({ haptics_enabled: sHaptics.checked }));
+sSensitivity.addEventListener('input', () => pushSettings({ sensitivity: parseFloat(sSensitivity.value) }));
+sScrollSpeed.addEventListener('input', () => pushSettings({ scroll_speed: parseFloat(sScrollSpeed.value) }));
+sNaturalScroll.addEventListener('change', () => pushSettings({ natural_scroll: sNaturalScroll.checked }));
+if (sInvertX) sInvertX.addEventListener('change', () => pushSettings({ invert_x: sInvertX.checked }));
+if (sInvertY) sInvertY.addEventListener('change', () => pushSettings({ invert_y: sInvertY.checked }));
+sBtnHeight.addEventListener('input', () => pushSettings({ button_height_pct: parseInt(sBtnHeight.value, 10) }));
+sBtnOffset.addEventListener('input', () => pushSettings({ button_offset_px: parseInt(sBtnOffset.value, 10) }));
+sScrollWidth.addEventListener('input', () => pushSettings({ scroll_width_pct: parseInt(sScrollWidth.value, 10) }));
+sPalm.addEventListener('input', () => pushSettings({ palm_rejection_px: parseInt(sPalm.value, 10) }));
+sSoundEnabled.addEventListener('change', () => pushSettings({ sound_enabled: sSoundEnabled.checked }));
+sSoundVol.addEventListener('input', () => pushSettings({ sound_volume: parseFloat(sSoundVol.value) }));
+sHoldGuard.addEventListener('change', () => pushSettings({ settings_hold_guard: sHoldGuard.checked }));
+sHaptics.addEventListener('change', () => pushSettings({ haptics_enabled: sHaptics.checked }));
 
 if (resetDefaultsBtn) {
   let resetMsgTimer = null;
@@ -2915,7 +2322,7 @@ if (resetDefaultsBtn) {
     localStorage.removeItem('smartmouse_wallpaper');
     localStorage.removeItem('smartmouse_wp_dim');
     fusion.resetMotion();
-    stageSettings({ ...DEFAULT_SETTINGS });
+    pushSettings({ ...DEFAULT_SETTINGS });
     sound.playClick(true);
     haptic(16);
     resetDefaultsBtn.textContent = 'Defaults restored';

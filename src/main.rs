@@ -18,7 +18,7 @@ use axum::{
 use config::{load_settings, save_settings, AppSettings, SharedSettings};
 use mouse::{
     get_system_volume, macos_access_granted, macos_ax_trusted, open_macos_access_settings,
-    request_macos_access, spawn_mouse_thread, MouseBtn, MouseCommand, SpecialKey,
+    request_macos_access, spawn_mouse_thread, MouseBtn, MouseCommand,
 };
 use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
@@ -940,39 +940,6 @@ pub(crate) fn handle_peer_text(txt: &str, state: &AppState, peer: &mut PeerState
                         .to_string(),
                     );
                 }
-            }
-        }
-        "key_text" => {
-            if peer.authed {
-                if let Some(text) = val.get("text").and_then(|v| v.as_str()) {
-                    let safe: String = text.chars().take(128).collect();
-                    if !safe.is_empty() {
-                        let _ = state.mouse_tx.send(MouseCommand::TypeText(safe));
-                    }
-                }
-            }
-        }
-        "key_special" => {
-            if peer.authed {
-                if let Some(k) = val.get("key").and_then(|v| v.as_str()) {
-                    let sk = match k {
-                        "backspace" => Some(SpecialKey::Backspace),
-                        "enter" => Some(SpecialKey::Enter),
-                        "tab" => Some(SpecialKey::Tab),
-                        "escape" => Some(SpecialKey::Escape),
-                        _ => None,
-                    };
-                    if let Some(key) = sk {
-                        let _ = state.mouse_tx.send(MouseCommand::KeyTap(key));
-                    }
-                }
-            }
-        }
-        // Direction check: the desktop asks the phone to run the guided test,
-        // and the phone streams live measurements back through the same relay.
-        "desk_test" => {
-            if peer.authed {
-                let _ = state.broadcast_tx.send(txt.to_string());
             }
         }
         "update_settings" => {
