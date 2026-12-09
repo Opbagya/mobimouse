@@ -968,6 +968,13 @@ pub(crate) fn handle_peer_text(txt: &str, state: &AppState, peer: &mut PeerState
                 }
             }
         }
+        // Direction check: the desktop asks the phone to run the guided test,
+        // and the phone streams live measurements back through the same relay.
+        "desk_test" => {
+            if peer.authed {
+                let _ = state.broadcast_tx.send(txt.to_string());
+            }
+        }
         "update_settings" => {
             if peer.authed {
                 if let Some(patch) = val.get("settings") {

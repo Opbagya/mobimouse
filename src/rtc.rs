@@ -421,6 +421,7 @@ async fn accept_offer(
                             if msg.contains("\"volume_state\"")
                                 || msg.contains("\"settings\"")
                                 || msg.contains("\"text_focus\"")
+                                || msg.contains("\"desk_test\"")
                             {
                                 let authed = { peer_bcast.lock().await.authed };
                                 if authed && dc_sub.send_text(msg).await.is_err() {

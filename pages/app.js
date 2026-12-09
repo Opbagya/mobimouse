@@ -785,6 +785,8 @@ function handleIncomingText(txt) {
       }
     } else if (msg.type === 'text_focus') {
       handleTextFocus(!!msg.focused);
+    } else if (msg.type === 'desk_test') {
+      handleDeskTestMessage(msg);
     } else if (msg.type === 'pong' || msg.type === 'rpong') {
       lastDcPongTs = Date.now();
       if (typeof msg.t === 'number') {
@@ -870,6 +872,7 @@ function markOffline(hint) {
   clearTimeout(connectTimer);
   authUnlocked = false;
   hideTypeBar();
+  if (deskTestActive) stopDeskTest();
   setStatus('offline', 'Offline', '--ms');
   disconnectBtn.classList.add('hidden');
   pinCard.classList.add('hidden');
@@ -2119,11 +2122,17 @@ function onDeviceMotion(e) {
   if (res.active) {
     if (Math.abs(res.dx) > 0.01 || Math.abs(res.dy) > 0.01) {
       const scale = settings.sensitivity / 1.4;
+      let sx;
+      let sy;
       if (isCssRotated()) {
-        sendMove(res.dy * scale, res.dx * scale);
+        sx = res.dy * scale;
+        sy = res.dx * scale;
       } else {
-        sendMove(res.dx * scale, res.dy * scale);
+        sx = res.dx * scale;
+        sy = res.dy * scale;
       }
+      sendMove(sx, sy);
+      if (deskTestActive) deskTestFeed(sx, sy);
       motionSentCount++;
     }
   }
@@ -2137,6 +2146,296 @@ function onDeviceOrientation(e) {
   if (settings.tracking_mode !== 'desk') return;
   if (e.beta == null || e.gamma == null) return;
   fusion.updateOrientation(e.alpha, e.beta, e.gamma);
+}
+
+// ── Guided direction check ──
+// The desktop can ask the phone to run this: it slides the phone in known
+// directions and compares the movement it sends with the direction asked for.
+// Everything is measured live while each prompt is on screen, then reported
+// back so an inverted axis can be fixed without guessing.
+const deskTestEl = document.getElementById('deskTest');
+const deskTestStepEl = document.getElementById('deskTestStep');
+const deskTestArrowEl = document.getElementById('deskTestArrow');
+const deskTestTitleEl = document.getElementById('deskTestTitle');
+const deskTestDetailEl = document.getElementById('deskTestDetail');
+const deskTestLiveEl = document.getElementById('deskTestLive');
+const deskTestProgressEl = document.getElementById('deskTestProgress');
+const deskTestCloseBtn = document.getElementById('deskTestClose');
+
+const DESK_TEST_STEPS = [
+  { key: 'right', title: 'RIGHT', arrow: '\u2192', vx: 1, vy: 0 },
+  { key: 'left', title: 'LEFT', arrow: '\u2190', vx: -1, vy: 0 },
+  { key: 'forward', title: 'FORWARD', arrow: '\u2191', vx: 0, vy: -1 },
+  { key: 'back', title: 'BACK', arrow: '\u2193', vx: 0, vy: 1 },
+  { key: 'ne', title: 'UP-RIGHT', arrow: '\u2197', vx: 0.70711, vy: -0.70711 },
+  { key: 'sw', title: 'DOWN-LEFT', arrow: '\u2199', vx: -0.70711, vy: 0.70711 },
+];
+
+let deskTestActive = false;
+let deskTestIndex = 0;
+let deskTestPhase = 'idle';
+let deskTestSumX = 0;
+let deskTestSumY = 0;
+let deskTestLastMoveTs = 0;
+let deskTestSegStart = 0;
+let deskTestLastLiveTs = 0;
+let deskTestResults = [];
+let deskTestTimer = null;
+let deskTestAdvanceTimer = null;
+
+function deskTestGlyph(vx, vy) {
+  const ang = Math.atan2(-vy, vx);
+  const dirs = ['\u2192', '\u2197', '\u2191', '\u2196', '\u2190', '\u2199', '\u2193', '\u2198'];
+  const idx = Math.round(((ang < 0 ? ang + Math.PI * 2 : ang) / (Math.PI / 4))) % 8;
+  return dirs[idx];
+}
+
+function deskTestFeed(sx, sy) {
+  if (!deskTestActive) return;
+  if (deskTestPhase !== 'wait' && deskTestPhase !== 'move') return;
+  const mag = Math.hypot(sx, sy);
+  if (!(mag > 0.01)) return;
+  deskTestSumX += sx;
+  deskTestSumY += sy;
+  deskTestLastMoveTs = performance.now();
+  if (deskTestPhase === 'wait') {
+    deskTestPhase = 'move';
+    deskTestArrowEl.classList.add('moving');
+  }
+  const total = Math.hypot(deskTestSumX, deskTestSumY);
+  deskTestProgressEl.style.width = `${Math.min(100, (total / 220) * 100)}%`;
+  const now = performance.now();
+  if (now - deskTestLastLiveTs > 120) {
+    deskTestLastLiveTs = now;
+    deskTestLiveEl.className = 'desk-test-live';
+    deskTestLiveEl.textContent = `Cursor moved ${Math.round(total)} px ${deskTestGlyph(deskTestSumX, deskTestSumY)}`;
+    sendControl({
+      type: 'desk_test',
+      action: 'live',
+      index: deskTestIndex,
+      key: DESK_TEST_STEPS[deskTestIndex].key,
+      dx: Math.round(sx * 100) / 100,
+      dy: Math.round(sy * 100) / 100,
+      sumX: Math.round(deskTestSumX),
+      sumY: Math.round(deskTestSumY),
+    });
+  }
+}
+
+function deskTestShowStep() {
+  const step = DESK_TEST_STEPS[deskTestIndex];
+  deskTestSumX = 0;
+  deskTestSumY = 0;
+  deskTestLastMoveTs = 0;
+  deskTestSegStart = performance.now();
+  deskTestPhase = 'wait';
+  deskTestStepEl.textContent = `Step ${deskTestIndex + 1} of ${DESK_TEST_STEPS.length}`;
+  deskTestArrowEl.textContent = step.arrow;
+  deskTestArrowEl.classList.remove('moving');
+  deskTestTitleEl.textContent = `Slide the phone ${step.title}`;
+  deskTestDetailEl.textContent = step.key === 'forward'
+    ? 'Push it away from you, roughly 20 cm, then stop.'
+    : step.key === 'back'
+      ? 'Pull it toward you, roughly 20 cm, then stop.'
+      : 'Keep it flat on the desk, slide about 20 cm, then stop.';
+  deskTestLiveEl.className = 'desk-test-live';
+  deskTestLiveEl.textContent = 'Waiting for movement\u2026';
+  deskTestProgressEl.style.width = '0%';
+}
+
+function deskTestTick() {
+  if (!deskTestActive || deskTestPhase === 'pause' || deskTestPhase === 'done') return;
+  const now = performance.now();
+  const total = Math.hypot(deskTestSumX, deskTestSumY);
+  const timeout = now - deskTestSegStart > 8000;
+  if (deskTestPhase === 'wait') {
+    if (timeout) deskTestFinishSegment();
+    return;
+  }
+  if (deskTestPhase === 'move' && ((now - deskTestLastMoveTs > 280 && total > 12) || timeout)) {
+    deskTestFinishSegment();
+  }
+}
+
+function deskTestFinishSegment() {
+  if (!deskTestActive || deskTestPhase === 'pause' || deskTestPhase === 'done') return;
+  deskTestPhase = 'pause';
+  const step = DESK_TEST_STEPS[deskTestIndex];
+  const total = Math.hypot(deskTestSumX, deskTestSumY);
+  let verdict = 'none';
+  let align = 0;
+  if (total >= 12) {
+    align = (deskTestSumX * step.vx + deskTestSumY * step.vy) / total;
+    verdict = align > 0.55 ? 'ok' : align < -0.55 ? 'inverted' : 'sideways';
+  }
+  const result = {
+    key: step.key,
+    verdict,
+    align: Math.round(align * 100) / 100,
+    dx: Math.round(deskTestSumX),
+    dy: Math.round(deskTestSumY),
+    total: Math.round(total),
+  };
+  deskTestResults.push(result);
+  sendControl({
+    type: 'desk_test',
+    action: 'result',
+    index: deskTestIndex,
+    key: result.key,
+    verdict,
+    align: result.align,
+    dx: result.dx,
+    dy: result.dy,
+    total: result.total,
+  });
+
+  deskTestLiveEl.className = `desk-test-live ${verdict === 'ok' ? 'good' : verdict === 'inverted' ? 'bad' : ''}`;
+  deskTestLiveEl.textContent = verdict === 'ok'
+    ? '\u2713 Correct direction'
+    : verdict === 'inverted'
+      ? '\u2717 Moved the opposite way'
+      : verdict === 'sideways'
+        ? 'Mostly sideways \u2014 try a straight slide'
+        : 'No movement \u2014 slide about 20 cm';
+  deskTestProgressEl.style.width = '100%';
+
+  deskTestIndex++;
+  clearTimeout(deskTestAdvanceTimer);
+  deskTestAdvanceTimer = setTimeout(() => {
+    if (!deskTestActive) return;
+    if (deskTestIndex >= DESK_TEST_STEPS.length) deskTestFinish();
+    else deskTestShowStep();
+  }, verdict === 'ok' ? 900 : 1500);
+}
+
+function deskTestAxisVerdict(values) {
+  if (!values.length) return 'unknown';
+  if (values.every((a) => a < -0.4)) return 'inverted';
+  if (values.every((a) => a > 0.4)) return 'ok';
+  return 'mixed';
+}
+
+function deskTestFinish() {
+  deskTestPhase = 'done';
+  const axes = { x: [], y: [] };
+  for (const r of deskTestResults) {
+    const step = DESK_TEST_STEPS.find((s) => s.key === r.key);
+    if (!step || r.verdict === 'none' || Math.abs(r.align) <= 0.4) continue;
+    if (Math.abs(step.vx) > 0.7) axes.x.push(r.align);
+    if (Math.abs(step.vy) > 0.7) axes.y.push(r.align);
+  }
+  const xVerdict = deskTestAxisVerdict(axes.x);
+  const yVerdict = deskTestAxisVerdict(axes.y);
+  const fixX = xVerdict === 'inverted';
+  const fixY = yVerdict === 'inverted';
+
+  if (fixX || fixY) {
+    pushSettings({ invert_x: fixX ? !settings.invert_x : settings.invert_x, invert_y: fixY ? !settings.invert_y : settings.invert_y });
+    const flipped = [fixX ? 'left/right' : '', fixY ? 'forward/back' : ''].filter(Boolean).join(' and ');
+    deskTestStepEl.textContent = 'Fixed';
+    deskTestArrowEl.textContent = '\u2713';
+    deskTestTitleEl.textContent = `${flipped} flipped`;
+    deskTestDetailEl.textContent = 'Try sliding the phone right \u2014 the cursor should follow.';
+  } else if (xVerdict === 'ok' && yVerdict === 'ok') {
+    deskTestStepEl.textContent = 'All good';
+    deskTestArrowEl.textContent = '\u2713';
+    deskTestTitleEl.textContent = 'Directions are correct';
+    deskTestDetailEl.textContent = 'Cursor follows the phone the way it should.';
+  } else {
+    deskTestStepEl.textContent = 'Unclear';
+    deskTestArrowEl.textContent = '?';
+    deskTestTitleEl.textContent = 'Could not read a clear direction';
+    deskTestDetailEl.textContent = 'Keep the phone flat and slide about 20 cm for each step.';
+  }
+  deskTestLiveEl.className = 'desk-test-live';
+  deskTestLiveEl.textContent = '';
+  deskTestProgressEl.style.width = '100%';
+
+  sendControl({
+    type: 'desk_test',
+    action: 'done',
+    x: xVerdict,
+    y: yVerdict,
+    fixX,
+    fixY,
+    invertX: settings.invert_x,
+    invertY: settings.invert_y,
+    results: deskTestResults,
+  });
+
+  clearTimeout(deskTestAdvanceTimer);
+  deskTestAdvanceTimer = setTimeout(() => {
+    if (deskTestActive) stopDeskTest();
+  }, 4200);
+}
+
+function startDeskTest() {
+  if (!authUnlocked) {
+    sendControl({ type: 'desk_test', action: 'status', state: 'offline' });
+    return;
+  }
+  if (deskTestActive) {
+    deskTestIndex = 0;
+    deskTestResults = [];
+    deskTestShowStep();
+    return;
+  }
+  if (settings.tracking_mode !== 'desk') pushSettings({ tracking_mode: 'desk' });
+  enableDeskSensors();
+  deskTestActive = true;
+  deskTestIndex = 0;
+  deskTestResults = [];
+  deskTestPhase = 'wait';
+  deskTestEl.classList.remove('hidden');
+  deskTestShowStep();
+  clearInterval(deskTestTimer);
+  deskTestTimer = setInterval(deskTestTick, 90);
+  sendControl({ type: 'desk_test', action: 'status', state: 'running' });
+}
+
+function stopDeskTest() {
+  deskTestActive = false;
+  deskTestPhase = 'idle';
+  clearInterval(deskTestTimer);
+  clearTimeout(deskTestAdvanceTimer);
+  deskTestTimer = null;
+  deskTestAdvanceTimer = null;
+  deskTestEl.classList.add('hidden');
+}
+
+function handleDeskTestMessage(msg) {
+  const action = msg.action;
+  if (action === 'start') startDeskTest();
+  else if (action === 'stop') stopDeskTest();
+}
+
+if (deskTestCloseBtn) {
+  deskTestCloseBtn.addEventListener('click', () => {
+    sendControl({ type: 'desk_test', action: 'status', state: 'cancelled' });
+    stopDeskTest();
+    haptic(8);
+  });
+}
+
+if (DEBUG) {
+  window.__mmDeskTest = {
+    start: startDeskTest,
+    stop: stopDeskTest,
+    feed: deskTestFeed,
+    tick: deskTestTick,
+    finishSegment: deskTestFinishSegment,
+    finish: deskTestFinish,
+    state: () => ({
+      active: deskTestActive,
+      index: deskTestIndex,
+      phase: deskTestPhase,
+      sumX: deskTestSumX,
+      sumY: deskTestSumY,
+      results: deskTestResults.slice(),
+      invertX: settings.invert_x,
+      invertY: settings.invert_y,
+    }),
+  };
 }
 
 let deskWakeLock = null;
@@ -2490,7 +2789,14 @@ function applySettingsToUI() {
   document.documentElement.dataset.phoneTheme = s.phone_theme === 'light' ? 'light' : 'dark';
   mouseView.dataset.phoneTheme = s.phone_theme === 'light' ? 'light' : 'dark';
   if (desktopThemeBtn) {
-    desktopThemeBtn.textContent = s.desktop_theme === 'dark' ? 'Light mode' : 'Dark mode';
+    const dark = s.desktop_theme === 'dark';
+    const moon = desktopThemeBtn.querySelector('.theme-icon-moon');
+    const sun = desktopThemeBtn.querySelector('.theme-icon-sun');
+    if (moon) moon.classList.toggle('hidden', dark);
+    if (sun) sun.classList.toggle('hidden', !dark);
+    const label = dark ? 'Switch to light mode' : 'Switch to dark mode';
+    desktopThemeBtn.setAttribute('aria-label', label);
+    desktopThemeBtn.title = label;
   }
   desktopThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.dtheme === (s.desktop_theme === 'dark' ? 'dark' : 'light')));
   phoneThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.ptheme === (s.phone_theme === 'light' ? 'light' : 'dark')));
