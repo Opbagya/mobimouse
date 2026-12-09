@@ -102,6 +102,12 @@ button, [role="button"], .mouse-btn, .scroll-wheel, .corner-btn {
   touch-action: pan-y;
 }
 
+/* The inline bootstrap in index.html sets data-view before the stylesheet is
+   parsed, so a phone home-screen launch never flashes the marketing page. */
+html[data-view="mouse"] #hubView { display: none !important; }
+html[data-view="mouse"] #mouseView.hidden { display: flex !important; }
+html[data-view="mouse"] #mouseView[data-conn="offline"] #phoneConnectCard.hidden { display: block !important; }
+
 .hub-header {
   display: flex;
   flex-wrap: wrap;
@@ -211,6 +217,22 @@ button, [role="button"], .mouse-btn, .scroll-wheel, .corner-btn {
   padding: 0 12px;
   border-radius: 8px;
   font-size: 13px;
+}
+
+/* Icon-only header buttons keep the phone header on one row. */
+.btn-icon {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.btn-icon svg {
+  display: block;
+  pointer-events: none;
 }
 
 .btn-accent {
@@ -872,11 +894,40 @@ button, [role="button"], .mouse-btn, .scroll-wheel, .corner-btn {
 
 @media (max-width: 780px) {
   .hub-view { padding: 16px 16px max(24px, env(safe-area-inset-bottom)); }
+  .hub-header {
+    gap: 10px;
+    padding-bottom: 12px;
+    margin-bottom: 20px;
+    flex-wrap: nowrap;
+  }
+  .brand {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 8px;
+  }
+  .brand-name {
+    font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .header-actions { gap: 6px; flex-wrap: nowrap; }
+  .header-actions .btn-icon { padding: 0; }
   .hero-split { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 8px 0 32px; }
   .feature-rows { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .hub-grid { grid-template-columns: minmax(0, 1fr); }
   .nav-link { display: none; }
   #desktopQrBtn { display: none; }
+  .hero-connect-hint { display: none; }
+  .hero-copy h1 {
+    font-size: clamp(30px, 9vw, 38px);
+    letter-spacing: -0.035em;
+  }
+  .hero-lead {
+    font-size: 15px;
+    line-height: 1.55;
+    margin-bottom: 18px;
+  }
   .showcase-stage { min-height: 240px; padding: 12px; }
   .mac-window { max-width: calc(100% - 28px); margin-right: auto; }
   .phone-mockup { right: 8px; bottom: 8px; width: 108px; height: 188px; }
@@ -1520,7 +1571,10 @@ html[data-view="mouse"][data-phone-theme="light"] body {
   padding: 0 8px;
 }
 
-.mouse-view[data-deck="hidden"][data-conn="offline"] .connect-hero {
+/* Show the welcome header as soon as the deck is unavailable, including while
+   the first link attempt is still running. Waiting for the attempt to time out
+   made the icon and title pop in several seconds late. */
+.mouse-view[data-deck="hidden"] .connect-hero {
   display: block;
   margin-bottom: 20px;
 }
@@ -1548,10 +1602,15 @@ html[data-view="mouse"][data-phone-theme="light"] body {
 
 .connect-tip {
   margin: 12px 0 0 !important;
-  font-size: 11.5px !important;
-  line-height: 1.4;
-  color: var(--m-muted);
-  opacity: 0.82;
+  font-size: 12.5px !important;
+  line-height: 1.45;
+  color: var(--m-text);
+  opacity: 0.92;
+  text-align: left;
+}
+.connect-tip strong {
+  color: var(--m-text);
+  font-weight: 700;
 }
 
 .btn-phone-ghost {
@@ -2076,6 +2135,27 @@ input[type="range"]::-webkit-slider-thumb {
   font-family: var(--font-mono);
   font-size: 13px;
   outline: none;
+}
+
+/* ── Settings staging ──
+   Values inside the sheet are a draft: the sheet goes translucent while a
+   control is being moved so the deck behind it previews the change, and
+   nothing is saved until Apply. Back or dismiss puts the old values back. */
+.settings-sheet {
+  transition: background-color 0.18s var(--ease-out);
+}
+.settings-sheet.previewing {
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+  backdrop-filter: blur(18px) saturate(1.08);
+  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+}
+.settings-sheet.previewing .sheet-header {
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
+  backdrop-filter: blur(18px) saturate(1.08);
+  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+}
+#closeSettingsBtn.apply-ready {
+  box-shadow: 0 0 0 3px var(--accent-dim);
 }
 
 @media (prefers-reduced-motion: reduce) {

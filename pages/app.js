@@ -207,10 +207,11 @@ function showHubView(fromMouse = false) {
 }
 
 function syncSettingsAppearance() {
+  const s = activeSettings();
   const inMobile = isMobile || !mouseView.classList.contains('hidden');
   if (desktopThemeGroup) desktopThemeGroup.classList.toggle('hidden', inMobile);
   if (phoneThemeGroup) phoneThemeGroup.classList.toggle('hidden', !inMobile);
-  const sheetTheme = inMobile ? (settings.phone_theme === 'light' ? 'light' : 'dark') : (settings.desktop_theme === 'dark' ? 'dark' : 'light');
+  const sheetTheme = inMobile ? (s.phone_theme === 'light' ? 'light' : 'dark') : (s.desktop_theme === 'dark' ? 'dark' : 'light');
   settingsSheet.dataset.sheetTheme = sheetTheme;
 }
 
@@ -219,6 +220,9 @@ let sheetGuardUntil = 0;
 function openSettings() {
   if (!settingsSheet.classList.contains('hidden')) return;
   if (volumePopover) volumePopover.classList.add('hidden');
+  draftSettings = null;
+  markDraftDirty(false);
+  settingsSheet.classList.remove('previewing');
   syncSettingsAppearance();
   sheetGuardUntil = performance.now() + 340;
   settingsSheet.classList.remove('hidden');
@@ -232,6 +236,7 @@ function openSettings() {
 
 function closeSettings(fromPopstate = false) {
   if (settingsSheet.classList.contains('hidden')) return;
+  discardDraft();
   settingsSheet.classList.add('hidden');
   try {
     if (!fromPopstate && history.state?.view === 'settings') {
@@ -565,7 +570,16 @@ if (!isMobile && (location.pathname === '/connect' || location.hash === '#connec
 }
 
 desktopQrBtn.addEventListener('click', openDesktopQrModal);
-hubConnectQrBtn.addEventListener('click', openDesktopQrModal);
+hubConnectQrBtn.addEventListener('click', () => {
+  // On a phone the desktop QR dialog has nothing to talk to: the Pages app is
+  // HTTPS and the Mac is only reachable through the pairing flow. Send the
+  // user straight to the phone connect screen instead.
+  if (isMobile) {
+    showMouseView();
+    return;
+  }
+  openDesktopQrModal();
+});
 
 closeDesktopQrBtn.addEventListener('click', () => desktopQrModal.classList.add('hidden'));
 desktopQrModal.addEventListener('click', (e) => {
@@ -2103,7 +2117,7 @@ bindHoldGuard(volumeTrigger, volHoldRing, () => {
   }
 });
 
-closeSettingsBtn.addEventListener('click', () => closeSettings(false));
+closeSettingsBtn.addEventListener('click', () => commitSettings());
 volCloseBtn.addEventListener('click', () => volumePopover.classList.add('hidden'));
 
 // ── Calibrated 270-deg Rotary Volume Knob (-135deg = 0% to +135deg = 100%) ──
@@ -2198,31 +2212,99 @@ volMuteBtn.addEventListener('click', () => {
   haptic(12);
 });
 
+// ── Settings staging ──
+// Nothing inside the sheet is saved until the user presses Apply, so brushing a
+// slider while scrolling can never change the layout by accident. While a value
+// is being changed the sheet goes translucent so the deck behind it is visible.
+let draftSettings = null;
+let previewIdleTimer = null;
+
+function activeSettings() {
+  return draftSettings || settings;
+}
+
+function markDraftDirty(dirty) {
+  if (!closeSettingsBtn) return;
+  closeSettingsBtn.classList.toggle('apply-ready', dirty);
+  closeSettingsBtn.textContent = dirty ? 'Apply changes' : 'Apply';
+}
+
+function stageSettings(patch) {
+  if (!draftSettings) draftSettings = { ...settings };
+  draftSettings = { ...draftSettings, ...patch };
+  markDraftDirty(true);
+  applySettingsToUI();
+  settingsSheet.classList.add('previewing');
+  clearTimeout(previewIdleTimer);
+  previewIdleTimer = setTimeout(() => {
+    if (draftSettings) settingsSheet.classList.remove('previewing');
+  }, 1100);
+}
+
+function commitSettings() {
+  clearTimeout(previewIdleTimer);
+  settingsSheet.classList.remove('previewing');
+  if (!draftSettings) {
+    closeSettings(false);
+    return;
+  }
+  const next = draftSettings;
+  draftSettings = null;
+  markDraftDirty(false);
+  settings = { ...settings, ...next };
+  localStorage.setItem('smartmouse_settings', JSON.stringify(settings));
+  applySettingsToUI();
+  if (isTransportOpen()) {
+    sendControl({ type: 'update_settings', settings });
+  }
+  sound.playClick(true);
+  haptic(12);
+  closeSettings(false);
+}
+
+function discardDraft() {
+  clearTimeout(previewIdleTimer);
+  settingsSheet.classList.remove('previewing');
+  if (!draftSettings) return;
+  draftSettings = null;
+  markDraftDirty(false);
+  applySettingsToUI();
+}
+
 // ── Settings Sync ──
 function applySettingsToUI() {
-  document.documentElement.dataset.desktopTheme = settings.desktop_theme === 'dark' ? 'dark' : 'light';
-  document.documentElement.dataset.phoneTheme = settings.phone_theme === 'light' ? 'light' : 'dark';
-  mouseView.dataset.phoneTheme = settings.phone_theme === 'light' ? 'light' : 'dark';
+  // Draft values preview live on the page without being saved.
+  const s = activeSettings();
+  document.documentElement.dataset.desktopTheme = s.desktop_theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.phoneTheme = s.phone_theme === 'light' ? 'light' : 'dark';
+  mouseView.dataset.phoneTheme = s.phone_theme === 'light' ? 'light' : 'dark';
   if (desktopThemeBtn) {
-    desktopThemeBtn.textContent = settings.desktop_theme === 'dark' ? 'Light mode' : 'Dark mode';
+    const dark = s.desktop_theme === 'dark';
+    const moon = desktopThemeBtn.querySelector('.theme-icon-moon');
+    const sun = desktopThemeBtn.querySelector('.theme-icon-sun');
+    if (moon) moon.classList.toggle('hidden', dark);
+    if (sun) sun.classList.toggle('hidden', !dark);
+    const label = dark ? 'Switch to light mode' : 'Switch to dark mode';
+    desktopThemeBtn.setAttribute('aria-label', label);
+    desktopThemeBtn.title = label;
   }
-  desktopThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.dtheme === (settings.desktop_theme === 'dark' ? 'dark' : 'light')));
-  phoneThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.ptheme === (settings.phone_theme === 'light' ? 'light' : 'dark')));
+  desktopThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.dtheme === (s.desktop_theme === 'dark' ? 'dark' : 'light')));
+  phoneThemeButtons.forEach((b) => b.classList.toggle('active', b.dataset.ptheme === (s.phone_theme === 'light' ? 'light' : 'dark')));
   syncSettingsAppearance();
   updateThemeColorMeta();
 
-  document.documentElement.style.setProperty('--btn-height', `${settings.button_height_pct}dvh`);
-  document.documentElement.style.setProperty('--btn-offset', `${settings.button_offset_px}px`);
-  document.documentElement.style.setProperty('--scroll-width', `${settings.scroll_width_pct}%`);
+  document.documentElement.style.setProperty('--btn-height', `${s.button_height_pct}dvh`);
+  document.documentElement.style.setProperty('--btn-offset', `${s.button_offset_px}px`);
+  document.documentElement.style.setProperty('--scroll-width', `${s.scroll_width_pct}%`);
 
-  sound.enabled = settings.sound_enabled;
-  sound.volume = settings.sound_volume;
+  sound.enabled = s.sound_enabled;
+  sound.volume = s.sound_volume;
   fusion.configure({
-    sensitivity: settings.desk_sensitivity,
-    accThreshold: settings.desk_threshold_acc,
-    rotThreshold: settings.desk_threshold_rot,
-    invertX: !!settings.invert_x,
-    invertY: !!settings.invert_y,
+    sensitivity: s.desk_sensitivity,
+    accThreshold: s.desk_threshold_acc,
+    rotThreshold: s.desk_threshold_rot,
+    invertX: !!s.invert_x,
+    invertY: !!s.invert_y,
     onAutoCalibrated: () => {
       if (calibrateBtn && !calibrateBtn.classList.contains('calibrating')) {
         calibrateBtn.textContent = 'Auto-calibrated · Tap to recalibrate';
@@ -2231,45 +2313,45 @@ function applySettingsToUI() {
   });
 
   if (DEBUG && sensorLiveDebug) {
-    sensorLiveDebug.classList.toggle('hidden', settings.tracking_mode !== 'desk');
-    if (settings.tracking_mode === 'desk' && motionEventCount === 0) {
+    sensorLiveDebug.classList.toggle('hidden', s.tracking_mode !== 'desk');
+    if (s.tracking_mode === 'desk' && motionEventCount === 0) {
       sensorLiveDebug.textContent = 'Waiting for motion sensors...';
     }
   }
-  mouseView.dataset.mode = settings.tracking_mode === 'trackpad' ? 'trackpad' : 'desk';
+  mouseView.dataset.mode = s.tracking_mode === 'trackpad' ? 'trackpad' : 'desk';
   applyRotationUI();
-  deskActions.classList.toggle('hidden', settings.tracking_mode !== 'desk' || !authUnlocked);
+  deskActions.classList.toggle('hidden', s.tracking_mode !== 'desk' || !authUnlocked);
   if (trackpadHint) {
-    trackpadHint.classList.toggle('hidden', settings.tracking_mode !== 'trackpad' || !authUnlocked);
+    trackpadHint.classList.toggle('hidden', s.tracking_mode !== 'trackpad' || !authUnlocked);
   }
   if (calibrateBtn) {
-    calibrateBtn.classList.toggle('hidden', settings.tracking_mode === 'desk' && motionEventCount === 0);
+    calibrateBtn.classList.toggle('hidden', s.tracking_mode === 'desk' && motionEventCount === 0);
   }
-  if (settings.tracking_mode === 'desk') enableDeskSensors();
-  modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === settings.tracking_mode));
+  if (s.tracking_mode === 'desk') enableDeskSensors();
+  modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === s.tracking_mode));
 
-  sSensitivity.value = settings.sensitivity;
-  vSensitivity.textContent = `${Number(settings.sensitivity).toFixed(2)}x`;
-  sScrollSpeed.value = settings.scroll_speed;
-  vScrollSpeed.textContent = `${Number(settings.scroll_speed).toFixed(1)}x`;
-  sNaturalScroll.checked = settings.natural_scroll;
-  if (sInvertX) sInvertX.checked = !!settings.invert_x;
-  if (sInvertY) sInvertY.checked = !!settings.invert_y;
+  sSensitivity.value = s.sensitivity;
+  vSensitivity.textContent = `${Number(s.sensitivity).toFixed(2)}x`;
+  sScrollSpeed.value = s.scroll_speed;
+  vScrollSpeed.textContent = `${Number(s.scroll_speed).toFixed(1)}x`;
+  sNaturalScroll.checked = s.natural_scroll;
+  if (sInvertX) sInvertX.checked = !!s.invert_x;
+  if (sInvertY) sInvertY.checked = !!s.invert_y;
 
-  sBtnHeight.value = settings.button_height_pct;
-  vBtnHeight.textContent = `${settings.button_height_pct}%`;
-  sBtnOffset.value = settings.button_offset_px;
-  vBtnOffset.textContent = `${settings.button_offset_px}px`;
-  sScrollWidth.value = settings.scroll_width_pct;
-  vScrollWidth.textContent = `${settings.scroll_width_pct}%`;
+  sBtnHeight.value = s.button_height_pct;
+  vBtnHeight.textContent = `${s.button_height_pct}%`;
+  sBtnOffset.value = s.button_offset_px;
+  vBtnOffset.textContent = `${s.button_offset_px}px`;
+  sScrollWidth.value = s.scroll_width_pct;
+  vScrollWidth.textContent = `${s.scroll_width_pct}%`;
 
-  sPalm.value = settings.palm_rejection_px;
-  vPalm.textContent = settings.palm_rejection_px === 0 ? 'Off' : `${settings.palm_rejection_px}px`;
-  sSoundEnabled.checked = settings.sound_enabled;
-  sSoundVol.value = settings.sound_volume;
-  vSoundVol.textContent = `${Math.round(settings.sound_volume * 100)}%`;
-  sHoldGuard.checked = settings.settings_hold_guard;
-  sHaptics.checked = settings.haptics_enabled;
+  sPalm.value = s.palm_rejection_px;
+  vPalm.textContent = s.palm_rejection_px === 0 ? 'Off' : `${s.palm_rejection_px}px`;
+  sSoundEnabled.checked = s.sound_enabled;
+  sSoundVol.value = s.sound_volume;
+  vSoundVol.textContent = `${Math.round(s.sound_volume * 100)}%`;
+  sHoldGuard.checked = s.settings_hold_guard;
+  sHaptics.checked = s.haptics_enabled;
 }
 
 function pushSettings(patch) {
@@ -2288,33 +2370,33 @@ if (desktopThemeBtn) {
 }
 
 desktopThemeButtons.forEach((btn) => {
-  btn.addEventListener('click', () => pushSettings({ desktop_theme: btn.dataset.dtheme }));
+  btn.addEventListener('click', () => stageSettings({ desktop_theme: btn.dataset.dtheme }));
 });
 
 phoneThemeButtons.forEach((btn) => {
-  btn.addEventListener('click', () => pushSettings({ phone_theme: btn.dataset.ptheme }));
+  btn.addEventListener('click', () => stageSettings({ phone_theme: btn.dataset.ptheme }));
 });
 
 modeButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
-    pushSettings({ tracking_mode: btn.dataset.mode });
+    stageSettings({ tracking_mode: btn.dataset.mode });
     if (btn.dataset.mode === 'desk') enableDeskSensors();
   });
 });
 
-sSensitivity.addEventListener('input', () => pushSettings({ sensitivity: parseFloat(sSensitivity.value) }));
-sScrollSpeed.addEventListener('input', () => pushSettings({ scroll_speed: parseFloat(sScrollSpeed.value) }));
-sNaturalScroll.addEventListener('change', () => pushSettings({ natural_scroll: sNaturalScroll.checked }));
-if (sInvertX) sInvertX.addEventListener('change', () => pushSettings({ invert_x: sInvertX.checked }));
-if (sInvertY) sInvertY.addEventListener('change', () => pushSettings({ invert_y: sInvertY.checked }));
-sBtnHeight.addEventListener('input', () => pushSettings({ button_height_pct: parseInt(sBtnHeight.value, 10) }));
-sBtnOffset.addEventListener('input', () => pushSettings({ button_offset_px: parseInt(sBtnOffset.value, 10) }));
-sScrollWidth.addEventListener('input', () => pushSettings({ scroll_width_pct: parseInt(sScrollWidth.value, 10) }));
-sPalm.addEventListener('input', () => pushSettings({ palm_rejection_px: parseInt(sPalm.value, 10) }));
-sSoundEnabled.addEventListener('change', () => pushSettings({ sound_enabled: sSoundEnabled.checked }));
-sSoundVol.addEventListener('input', () => pushSettings({ sound_volume: parseFloat(sSoundVol.value) }));
-sHoldGuard.addEventListener('change', () => pushSettings({ settings_hold_guard: sHoldGuard.checked }));
-sHaptics.addEventListener('change', () => pushSettings({ haptics_enabled: sHaptics.checked }));
+sSensitivity.addEventListener('input', () => stageSettings({ sensitivity: parseFloat(sSensitivity.value) }));
+sScrollSpeed.addEventListener('input', () => stageSettings({ scroll_speed: parseFloat(sScrollSpeed.value) }));
+sNaturalScroll.addEventListener('change', () => stageSettings({ natural_scroll: sNaturalScroll.checked }));
+if (sInvertX) sInvertX.addEventListener('change', () => stageSettings({ invert_x: sInvertX.checked }));
+if (sInvertY) sInvertY.addEventListener('change', () => stageSettings({ invert_y: sInvertY.checked }));
+sBtnHeight.addEventListener('input', () => stageSettings({ button_height_pct: parseInt(sBtnHeight.value, 10) }));
+sBtnOffset.addEventListener('input', () => stageSettings({ button_offset_px: parseInt(sBtnOffset.value, 10) }));
+sScrollWidth.addEventListener('input', () => stageSettings({ scroll_width_pct: parseInt(sScrollWidth.value, 10) }));
+sPalm.addEventListener('input', () => stageSettings({ palm_rejection_px: parseInt(sPalm.value, 10) }));
+sSoundEnabled.addEventListener('change', () => stageSettings({ sound_enabled: sSoundEnabled.checked }));
+sSoundVol.addEventListener('input', () => stageSettings({ sound_volume: parseFloat(sSoundVol.value) }));
+sHoldGuard.addEventListener('change', () => stageSettings({ settings_hold_guard: sHoldGuard.checked }));
+sHaptics.addEventListener('change', () => stageSettings({ haptics_enabled: sHaptics.checked }));
 
 if (resetDefaultsBtn) {
   let resetMsgTimer = null;
@@ -2322,7 +2404,7 @@ if (resetDefaultsBtn) {
     localStorage.removeItem('smartmouse_wallpaper');
     localStorage.removeItem('smartmouse_wp_dim');
     fusion.resetMotion();
-    pushSettings({ ...DEFAULT_SETTINGS });
+    stageSettings({ ...DEFAULT_SETTINGS });
     sound.playClick(true);
     haptic(16);
     resetDefaultsBtn.textContent = 'Defaults restored';
